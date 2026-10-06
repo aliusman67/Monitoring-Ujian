@@ -1,0 +1,27 @@
+# Dependensi & build
+node_modules
+.next
+out
+dist
+*.tsbuildinfo
+
+# Lingkungan & rahasia - JANGAN PERNAH di-commit
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Database lokal / dump
+*.sqlite
+*.dump
+
+# Sistem & editor
+.DS_Store
+Thumbs.db
+.idea
+.vscode
+
+# Log
+*.log
+npm-debug.log*
