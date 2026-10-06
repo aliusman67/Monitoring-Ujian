@@ -1,0 +1,66 @@
+import { prisma } from '@/lib/prisma';
+import { clientIp, handle, ok, parseBody } from '@/lib/http';
+import { generateToken, hashToken } from '@/lib/crypto';
+import { forgotPasswordSchema } from '@/lib/validators/auth';
+import { env } from '@/lib/env';
+import { rateLimit } from '@/lib/rate-limit';
+import { writeAudit } from '@/lib/audit';
+
+export const dynamic = 'force-dynamic';
+
+/**
+ * POST /api/auth/forgot-password - minta tautan reset password.
+ *
+ * Selalu membalas sukses, baik email terdaftar maupun tidak, supaya endpoint
+ * ini tidak bisa dipakai untuk memetakan akun yang ada (user enumeration).
+ */
+export const POST = handle(async (request: Request) => {
+  const body = await parseBody(request, forgotPasswordSchema);
+  const ip = clientIp(request) ?? 'unknown';
+
+  rateLimit(`forgot:ip:${ip}`, 10, 900);
+  rateLimit(`forgot:email:${body.email}`, 3, 900);
+
+  const genericResponse = ok({
+    message: 'Jika email terdaftar, tautan reset password telah dikirim',
+  });
+
+  const user = await prisma.user.findUnique({
+    where: { email: body.email },
+    select: { id: true, isActive: true },
+  });
+
+  if (!user || !user.isActive) return genericResponse;
+
+  const rawToken = generateToken(32);
+  const expiresAt = new Date(Date.now() + env.passwordResetTtlMinutes * 60 * 1000);
+
+  await prisma.$transaction([
+    // Batalkan permintaan sebelumnya agar hanya satu tautan yang aktif.
+    prisma.passwordResetToken.updateMany({
+      where: { userId: user.id, usedAt: null },
+      data: { usedAt: new Date() },
+    }),
+    prisma.passwordResetToken.create({
+      data: { userId: user.id, tokenHash: hashToken(rawToken), expiresAt },
+    }),
+  ]);
+
+  const resetUrl = `${env.appUrl}/reset-password?token=${rawToken}`;
+
+  // TODO: kirim lewat layanan email. Selama development, token dicetak ke log
+  // server agar alur reset dapat diuji tanpa SMTP.
+  if (!env.isProduction) {
+    console.info(`[auth] tautan reset password untuk ${body.email}: ${resetUrl}`);
+  }
+
+  writeAudit({
+    actorId: user.id,
+    action: 'auth.password_reset_requested',
+    entityType: 'user',
+    entityId: user.id,
+    request,
+  });
+
+  return genericResponse;
+});

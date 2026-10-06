@@ -1,0 +1,164 @@
+import Papa from 'papaparse';
+import * as XLSX from 'xlsx';
+import { ApiError } from '../http';
+
+/**
+ * Baca/tulis CSV dan Excel untuk fitur import pengguna, import soal, template,
+ * dan export hasil quiz.
+ */
+
+export type SheetRow = Record<string, string>;
+
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // 5 MB
+const MAX_ROWS = 5_000;
+
+/** Samakan header: trim, lowercase, spasi -> underscore. */
+function normalizeHeader(header: string): string {
+  return header.trim().toLowerCase().replace(/\s+/g, '_');
+}
+
+function normalizeRow(row: Record<string, unknown>): SheetRow {
+  const result: SheetRow = {};
+  for (const [key, value] of Object.entries(row)) {
+    result[normalizeHeader(key)] = value === null || value === undefined ? '' : String(value).trim();
+  }
+  return result;
+}
+
+/** Ambil file dari multipart form-data dan ubah menjadi array baris. */
+export async function readUploadedSheet(
+  request: Request,
+  fieldName = 'file',
+): Promise<{ fileName: string; rows: SheetRow[] }> {
+  const formData = await request.formData().catch(() => {
+    throw ApiError.unprocessable('Request harus berupa multipart/form-data');
+  });
+
+  const file = formData.get(fieldName);
+  if (!(file instanceof File)) {
+    throw ApiError.unprocessable(`Field "${fieldName}" wajib diisi dengan berkas CSV atau Excel`);
+  }
+  if (file.size === 0) {
+    throw ApiError.unprocessable('Berkas kosong');
+  }
+  if (file.size > MAX_UPLOAD_BYTES) {
+    throw ApiError.unprocessable('Ukuran berkas melebihi 5 MB');
+  }
+
+  const buffer = Buffer.from(await file.arrayBuffer());
+  const isCsv = file.name.toLowerCase().endsWith('.csv') || file.type === 'text/csv';
+
+  const rows = isCsv ? parseCsv(buffer) : parseExcel(buffer);
+
+  if (rows.length === 0) {
+    throw ApiError.unprocessable('Berkas tidak memiliki baris data');
+  }
+  if (rows.length > MAX_ROWS) {
+    throw ApiError.unprocessable(`Maksimal ${MAX_ROWS} baris per import`);
+  }
+
+  return { fileName: file.name, rows };
+}
+
+function parseCsv(buffer: Buffer): SheetRow[] {
+  const parsed = Papa.parse<Record<string, unknown>>(buffer.toString('utf8'), {
+    header: true,
+    skipEmptyLines: 'greedy',
+    transformHeader: normalizeHeader,
+  });
+
+  if (parsed.errors.length > 0) {
+    const first = parsed.errors[0]!;
+    throw ApiError.unprocessable(`CSV tidak valid pada baris ${(first.row ?? 0) + 2}: ${first.message}`);
+  }
+
+  return parsed.data.map(normalizeRow);
+}
+
+function parseExcel(buffer: Buffer): SheetRow[] {
+  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw ApiError.unprocessable('Workbook tidak memiliki sheet');
+
+  const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[sheetName]!, {
+    defval: '',
+    raw: false,
+  });
+
+  return raw.map(normalizeRow);
+}
+
+export function assertColumns(rows: SheetRow[], requiredColumns: string[]): void {
+  const present = new Set(Object.keys(rows[0] ?? {}));
+  const missing = requiredColumns.filter((column) => !present.has(column));
+  if (missing.length > 0) {
+    throw ApiError.unprocessable(`Kolom wajib tidak ditemukan: ${missing.join(', ')}`, {
+      missingColumns: missing,
+      expectedColumns: requiredColumns,
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Penulisan berkas
+// ---------------------------------------------------------------------------
+
+export type ExportFormat = 'xlsx' | 'csv';
+
+export interface SheetDefinition {
+  name: string;
+  rows: Array<Record<string, unknown>>;
+}
+
+function sanitizeFileName(name: string): string {
+  return name.replace(/[^\w.\-]+/g, '_').slice(0, 120);
+}
+
+/** Bangun respons unduhan berisi satu atau beberapa sheet. */
+export function sheetResponse(
+  sheets: SheetDefinition[],
+  fileName: string,
+  format: ExportFormat = 'xlsx',
+): Response {
+  const safeName = sanitizeFileName(fileName);
+
+  if (format === 'csv') {
+    // CSV hanya mendukung satu tabel, jadi ambil sheet pertama.
+    const csv = Papa.unparse(sheets[0]?.rows ?? []);
+    // BOM agar Excel di Windows membaca UTF-8 dengan benar.
+    return new Response('﻿' + csv, {
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${safeName}.csv"`,
+      },
+    });
+  }
+
+  const workbook = XLSX.utils.book_new();
+  for (const sheet of sheets) {
+    const worksheet = XLSX.utils.json_to_sheet(sheet.rows);
+    XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name.slice(0, 31));
+  }
+
+  const buffer = XLSX.write(workbook, { type: 'buffer', bookType: 'xlsx' }) as Buffer;
+
+  return new Response(new Uint8Array(buffer), {
+    headers: {
+      'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${safeName}.xlsx"`,
+    },
+  });
+}
+
+export interface RowError {
+  row: number;
+  message: string;
+  data?: Record<string, string>;
+}
+
+export interface ImportOutcome {
+  totalRows: number;
+  successRows: number;
+  failedRows: number;
+  errors: RowError[];
+}
