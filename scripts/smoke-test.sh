@@ -1,197 +1,161 @@
 #!/usr/bin/env bash
-#
-# Smoke test alur utama API monitoring ujian.
-# Jalankan setelah `docker compose up -d` dan seed selesai.
-#
-#   ./scripts/smoke-test.sh [BASE_URL]
-#
-# Menguji kedua jalur auth, lalu satu siklus quiz penuh:
-# buat -> publish -> siswa join -> start -> jawab -> langgar -> monitor -> submit -> hasil.
+# Smoke test e2e alur ujian pada skema baru (id integer, snapshot, status lowercase).
+# Prasyarat: server dev berjalan di http://localhost:3000 dan DB sudah di-seed.
+# Jalankan: ./scripts/smoke-test.sh
+set -uo pipefail
 
-set -euo pipefail
+BASE="${BASE:-http://localhost:3000}"
+JAR_G="$(mktemp)"; JAR_S1="$(mktemp)"; JAR_S2="$(mktemp)"; JAR_S3="$(mktemp)"; JAR_M="$(mktemp)"
+trap 'rm -f "$JAR_G" "$JAR_S1" "$JAR_S2" "$JAR_S3" "$JAR_M"' EXIT
 
-BASE="${1:-http://localhost:3000}"
-COOKIES="$(mktemp)"
-trap 'rm -f "$COOKIES"' EXIT
-
-PASS=0
-FAIL=0
-
-step() { printf '\n\033[1m== %s\033[0m\n' "$1"; }
-ok()   { printf '  \033[32mOK\033[0m   %s\n' "$1"; PASS=$((PASS + 1)); }
-bad()  { printf '  \033[31mGAGAL\033[0m %s\n' "$1"; FAIL=$((FAIL + 1)); }
-
-# jq wajib ada untuk membaca respons JSON
-command -v jq >/dev/null || { echo "Butuh jq: brew install jq"; exit 1; }
-
-check() { # check <deskripsi> <json> <ekspresi jq>
-  if [ "$(echo "$2" | jq -r "$3" 2>/dev/null)" = "true" ]; then ok "$1"; else
-    bad "$1"; echo "$2" | jq -c '.error // .' 2>/dev/null | head -3 | sed 's/^/       /'
-  fi
+PASS=0; FAIL=0
+check() { # check <nama> <actual> <expected>
+  if [ "$2" == "$3" ]; then PASS=$((PASS+1)); echo "  OK   $1";
+  else FAIL=$((FAIL+1)); echo "  GAGAL $1 (actual=$2 expected=$3)"; fi
+}
+check_contains() { # check_contains <nama> <haystack> <needle>
+  if [[ "$2" == *"$3"* ]]; then PASS=$((PASS+1)); echo "  OK   $1";
+  else FAIL=$((FAIL+1)); echo "  GAGAL $1 (tidak memuat '$3' dalam: ${2:0:200})"; fi
 }
 
-step "Kesehatan layanan"
-HEALTH=$(curl -sS "$BASE/api/health")
-check "GET /api/health" "$HEALTH" '.data.database == "up"'
+csrf_of() { grep -E "exam_csrf\s" "$1" | awk '{print $7}' | tail -1; }
 
-step "Auth jalur session (web)"
-LOGIN=$(curl -sS -c "$COOKIES" -X POST "$BASE/api/auth/login" \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"admin@smpn5.sch.id","password":"Admin#12345"}')
-check "login admin" "$LOGIN" '.success'
-CSRF=$(echo "$LOGIN" | jq -r '.data.session.csrfToken')
+api() { # api <jar> <method> <path> [json-body] [extra-curl-args...]
+  local jar="$1" method="$2" path="$3" body="${4:-}"
+  shift 4 2>/dev/null || shift $#
+  local args=(-s -b "$jar" -c "$jar" -X "$method" "$BASE$path")
+  local token; token="$(csrf_of "$jar")"
+  [ -n "$token" ] && args+=(-H "x-csrf-token: $token")
+  [ -n "$body" ] && args+=(-H 'content-type: application/json' -d "$body")
+  args+=("$@")
+  curl "${args[@]}"
+}
 
-ME=$(curl -sS -b "$COOKIES" "$BASE/api/auth/me")
-check "GET /api/auth/me via cookie" "$ME" '.data.role == "ADMIN"'
+login() { # login <jar> <identifier> <password>
+  curl -s -c "$1" -X POST "$BASE/api/auth/login" -H 'content-type: application/json' \
+    -d "{\"identifier\":\"$2\",\"password\":\"$3\"}"
+}
 
-NOCSRF=$(curl -sS -b "$COOKIES" -X POST "$BASE/api/subjects" \
-  -H 'Content-Type: application/json' -d '{"code":"XX","name":"Tes"}')
-check "POST tanpa header CSRF ditolak" "$NOCSRF" '.error.code == "FORBIDDEN"'
+echo "== auth =="
+LOGIN_G="$(login "$JAR_G" admin 'Admin#12345')"
+check "login admin" "$(jq -r '.data.user.role' <<<"$LOGIN_G")" "admin"
+LOGIN_S1="$(login "$JAR_S1" 20251010 'Siswa#12345')"
+check "login siswa1" "$(jq -r '.data.user.role' <<<"$LOGIN_S1")" "siswa"
+login "$JAR_S2" 20251011 'Siswa#12345' >/dev/null
+login "$JAR_S3" 20251012 'Siswa#12345' >/dev/null
 
-step "Auth jalur JWT (mobile)"
-TOKEN=$(curl -sS -X POST "$BASE/api/auth/token" \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"budi.guru@smpn5.sch.id","password":"Guru#12345","deviceId":"smoke-test"}')
-check "ambil token guru" "$TOKEN" '.data.tokens.accessToken != null'
-GURU=$(echo "$TOKEN" | jq -r '.data.tokens.accessToken')
-REFRESH=$(echo "$TOKEN" | jq -r '.data.tokens.refreshToken')
+ME="$(api "$JAR_G" GET /api/auth/me)"
+check "me role admin" "$(jq -r '.data.role' <<<"$ME")" "admin"
 
-ROTATE=$(curl -sS -X POST "$BASE/api/auth/refresh" \
-  -H 'Content-Type: application/json' -d "{\"refreshToken\":\"$REFRESH\"}")
-check "rotasi refresh token" "$ROTATE" '.data.tokens.accessToken != null'
+# CSRF wajib: mutasi tanpa header harus 403 (pakai endpoint tanpa side effect)
+NOCSRF="$(curl -s -b "$JAR_G" -X POST "$BASE/api/academic-years" -H 'content-type: application/json' -d '{"name":"2099/2100"}')"
+check "mutasi tanpa csrf ditolak" "$(jq -r '.error.code' <<<"$NOCSRF")" "FORBIDDEN"
 
-REUSE=$(curl -sS -X POST "$BASE/api/auth/refresh" \
-  -H 'Content-Type: application/json' -d "{\"refreshToken\":\"$REFRESH\"}")
-check "refresh token lama ditolak (deteksi reuse)" "$REUSE" '.error.code == "UNAUTHORIZED"'
+echo "== jalur mobile: token + refresh + reuse detection =="
+TOKEN_RESP="$(curl -s -X POST "$BASE/api/auth/token" -H 'content-type: application/json' \
+  -d '{"identifier":"20251010","password":"Siswa#12345","deviceId":"smoke-device"}')"
+ACCESS="$(jq -r '.data.tokens.accessToken' <<<"$TOKEN_RESP")"
+REFRESH1="$(jq -r '.data.tokens.refreshToken' <<<"$TOKEN_RESP")"
+check "token issued" "$([ -n "$ACCESS" ] && [ "$ACCESS" != null ] && echo yes)" "yes"
+ME_BEARER="$(curl -s -H "Authorization: Bearer $ACCESS" "$BASE/api/auth/me")"
+check "bearer me role siswa" "$(jq -r '.data.role' <<<"$ME_BEARER")" "siswa"
+REFRESH_RESP="$(curl -s -X POST "$BASE/api/auth/refresh" -H 'content-type: application/json' -d "{\"refreshToken\":\"$REFRESH1\"}")"
+REFRESH2="$(jq -r '.data.tokens.refreshToken' <<<"$REFRESH_RESP")"
+check "refresh rotasi" "$([ -n "$REFRESH2" ] && [ "$REFRESH2" != null ] && echo yes)" "yes"
+REUSE="$(curl -s -X POST "$BASE/api/auth/refresh" -H 'content-type: application/json' -d "{\"refreshToken\":\"$REFRESH1\"}")"
+check "reuse token lama ditolak" "$(jq -r '.error.code' <<<"$REUSE")" "UNAUTHORIZED"
+REUSE_AFTER="$(curl -s -X POST "$BASE/api/auth/refresh" -H 'content-type: application/json' -d "{\"refreshToken\":\"$REFRESH2\"}")"
+check "family ikut dicabut" "$(jq -r '.error.code' <<<"$REUSE_AFTER")" "UNAUTHORIZED"
 
-BAD=$(curl -sS -X POST "$BASE/api/auth/token" \
-  -H 'Content-Type: application/json' \
-  -d '{"email":"budi.guru@smpn5.sch.id","password":"salah"}')
-check "password salah ditolak" "$BAD" '.error.code == "UNAUTHORIZED"'
+echo "== guru: buat quiz + publish =="
+NOW_MS=$(date +%s000)
+START_MS=$((NOW_MS - 60000))
+END_MS=$((NOW_MS + 7200000))
+CREATE="$(api "$JAR_G" POST /api/quizzes "{\"title\":\"Smoke Quiz $(date +%s)\",\"scheduledStartAt\":$(($START_MS)),\"scheduledEndAt\":$(($END_MS)),\"maxViolations\":3,\"passingScore\":60,\"targets\":[{\"classId\":2}],\"questions\":[{\"sourceQuestionId\":1},{\"sourceQuestionId\":2},{\"sourceQuestionId\":6}]}")"
+QUIZ_ID="$(jq -r '.data.id' <<<"$CREATE")"
+check "quiz dibuat" "$([ "$QUIZ_ID" != null ] && [ -n "$QUIZ_ID" ] && echo yes)" "yes"
 
-AUTH_GURU=(-H "Authorization: Bearer $GURU")
+PUBLISH="$(api "$JAR_G" POST "/api/quizzes/$QUIZ_ID/publish")"
+check "publish 10 peserta" "$(jq -r '.data.participantCount' <<<"$PUBLISH")" "10"
 
-step "Data acuan"
-SUBJ=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/subjects?perPage=1")
-check "GET /api/subjects" "$SUBJ" '.success'
-SUBJECT_ID=$(echo "$SUBJ" | jq -r '.data[0].id')
+echo "== siswa1: join -> start -> jawab =="
+LIST1="$(api "$JAR_S1" GET /api/student/quizzes)"
+PID1="$(jq -r --argjson q "$QUIZ_ID" '.data[] | select(.quiz.id == $q) | .participantId' <<<"$LIST1" | head -1)"
+check "peserta siswa1 ada" "$([ -n "$PID1" ] && [ "$PID1" != null ] && echo yes)" "yes"
+JOIN1="$(api "$JAR_S1" POST "/api/student/participants/$PID1/join" '{}')"
+check "join -> joined" "$(jq -r '.data.status' <<<"$JOIN1")" "joined"
 
-CLS=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/classrooms?perPage=1")
-check "GET /api/classrooms" "$CLS" '.success'
-CLASS_ID=$(echo "$CLS" | jq -r '.data[0].id')
+START_G="$(api "$JAR_G" POST "/api/quizzes/$QUIZ_ID/start")"
+check "guru start" "$(jq -r '.data.message' <<<"$START_G")" "Ujian dimulai"
 
-QS=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/questions?perPage=5")
-check "GET /api/questions" "$QS" '(.data | length) > 0'
-QIDS=$(echo "$QS" | jq -c '[.data[].id | {questionId: .}]')
+START1="$(api "$JAR_S1" POST "/api/student/participants/$PID1/start" '{}')"
+check "siswa1 start in_progress" "$(jq -r '.data.participant.status' <<<"$START1")" "in_progress"
 
-STU=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/users?role=STUDENT&classroomId=$CLASS_ID&perPage=1")
-check "GET /api/users (filter kelas)" "$STU" '(.data | length) > 0'
-STUDENT_EMAIL=$(echo "$STU" | jq -r '.data[0].email')
+Q1="$(api "$JAR_S1" GET "/api/student/participants/$PID1/questions")"
+ITEMS="$(jq -c '.data.items' <<<"$Q1")"
+check "3 soal snapshot" "$(jq 'length' <<<"$ITEMS")" "3"
+QQ1="$(jq -r '.[0].quizQuestionId' <<<"$ITEMS")"
+OPT1="$(jq -r '.[0].options[0].id' <<<"$ITEMS")"
+QQ2="$(jq -r '.[1].quizQuestionId' <<<"$ITEMS")"
+QQ3="$(jq -r '.[2].quizQuestionId' <<<"$ITEMS")"
+check "payload tanpa isCorrect" "$(jq '[.[].options[] | has("isCorrect")] | any' <<<"$ITEMS")" "false"
 
-step "Buat dan publikasikan quiz"
-START_AT=$(node -e 'console.log(new Date(Date.now()+60000).toISOString())')
-END_AT=$(node -e 'console.log(new Date(Date.now()+3*3600000).toISOString())')
+SAVE1="$(api "$JAR_S1" POST "/api/student/participants/$PID1/answers" "{\"answers\":[{\"quizQuestionId\":$QQ1,\"selectedOptionId\":$OPT1},{\"quizQuestionId\":$QQ3,\"answerText\":\"Jawaban esai smoke test\"}]}")"
+check "autosave 2 jawaban" "$(jq -r '.data.saved' <<<"$SAVE1")" "2"
 
-QUIZ=$(curl -sS "${AUTH_GURU[@]}" -X POST "$BASE/api/quizzes" \
-  -H 'Content-Type: application/json' \
-  -d "{\"title\":\"Smoke Test $(date +%H%M%S)\",\"subjectId\":\"$SUBJECT_ID\",
-       \"scheduledStartAt\":\"$START_AT\",\"scheduledEndAt\":\"$END_AT\",
-       \"durationMinutes\":30,\"maxViolations\":3,\"shuffleQuestions\":true,
-       \"classroomIds\":[\"$CLASS_ID\"],\"questions\":$QIDS}")
-check "POST /api/quizzes" "$QUIZ" '.data.status == "DRAFT"'
-QUIZ_ID=$(echo "$QUIZ" | jq -r '.data.id')
+HB="$(api "$JAR_S1" POST "/api/student/participants/$PID1/heartbeat" '{}')"
+check "heartbeat in_progress" "$(jq -r '.data.status' <<<"$HB")" "in_progress"
 
-BADTIME=$(curl -sS "${AUTH_GURU[@]}" -X POST "$BASE/api/quizzes" \
-  -H 'Content-Type: application/json' \
-  -d "{\"title\":\"Durasi kepanjangan\",\"scheduledStartAt\":\"$START_AT\",
-       \"scheduledEndAt\":\"$END_AT\",\"durationMinutes\":600,
-       \"classroomIds\":[\"$CLASS_ID\"],\"questions\":[]}")
-check "durasi melebihi jadwal ditolak" "$BADTIME" '.error.code == "UNPROCESSABLE"'
+echo "== violations: idempotensi + auto-terminate =="
+V1="$(api "$JAR_S1" POST "/api/student/participants/$PID1/violations" '{"violations":[{"typeCode":"TAB_SWITCH","clientEventId":"smoke-a1"}]}')"
+check "violation tercatat" "$(jq -r '.data.recorded' <<<"$V1")" "1"
+V1DUP="$(api "$JAR_S1" POST "/api/student/participants/$PID1/violations" '{"violations":[{"typeCode":"TAB_SWITCH","clientEventId":"smoke-a1"}]}')"
+check "duplikat clientEventId diabaikan" "$(jq -r '.data.recorded' <<<"$V1DUP")" "0"
+V2="$(api "$JAR_S1" POST "/api/student/participants/$PID1/violations" '{"violations":[{"typeCode":"WINDOW_BLUR","clientEventId":"smoke-a2"}]}')"
+V3="$(api "$JAR_S1" POST "/api/student/participants/$PID1/violations" '{"violations":[{"typeCode":"FULLSCREEN_EXIT","clientEventId":"smoke-a3"}]}')"
+check "terminate pada batas" "$(jq -r '.data.terminated' <<<"$V3")" "true"
+SAVE_AFTER="$(api "$JAR_S1" POST "/api/student/participants/$PID1/answers" "{\"answers\":[{\"quizQuestionId\":$QQ2,\"selectedOptionId\":$OPT1}]}")"
+check "jawab setelah terminate ditolak" "$(jq -r '.error.code' <<<"$SAVE_AFTER")" "CONFLICT"
 
-PUB=$(curl -sS "${AUTH_GURU[@]}" -X POST "$BASE/api/quizzes/$QUIZ_ID/publish")
-check "POST publish" "$PUB" '.data.status == "SCHEDULED"'
-JOIN_CODE=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/quizzes/$QUIZ_ID" | jq -r '.data.joinCode')
+echo "== siswa2: submit normal =="
+LIST2="$(api "$JAR_S2" GET /api/student/quizzes)"
+PID2="$(jq -r --argjson q "$QUIZ_ID" '.data[] | select(.quiz.id == $q) | .participantId' <<<"$LIST2" | head -1)"
+api "$JAR_S2" POST "/api/student/participants/$PID2/join" '{}' >/dev/null
+api "$JAR_S2" POST "/api/student/participants/$PID2/start" '{}' >/dev/null
+Q2="$(api "$JAR_S2" GET "/api/student/participants/$PID2/questions")"
+SQQ1="$(jq -r '.data.items[0].quizQuestionId' <<<"$Q2")"
+SQQ3="$(jq -r '.data.items[2].quizQuestionId' <<<"$Q2")"
+SOPT_CORRECT="$(jq -r '.data.items[0].options[0].id' <<<"$Q2")"
+api "$JAR_S2" POST "/api/student/participants/$PID2/answers" "{\"answers\":[{\"quizQuestionId\":$SQQ1,\"selectedOptionId\":$SOPT_CORRECT},{\"quizQuestionId\":$SQQ3,\"answerText\":\"Esai siswa dua untuk grading\"}]}" >/dev/null
+SUBMIT2="$(api "$JAR_S2" POST "/api/student/participants/$PID2/submit" '{}')"
+check "submit siswa2" "$(jq -r '.data.status' <<<"$SUBMIT2")" "submitted"
 
-CLASH=$(curl -sS "${AUTH_GURU[@]}" -X POST "$BASE/api/quizzes" \
-  -H 'Content-Type: application/json' \
-  -d "{\"title\":\"Bentrok\",\"scheduledStartAt\":\"$START_AT\",\"scheduledEndAt\":\"$END_AT\",
-       \"durationMinutes\":30,\"classroomIds\":[\"$CLASS_ID\"],\"questions\":[]}")
-check "validasi bentrok jadwal kelas sama" "$CLASH" '.error.code == "CONFLICT"'
+echo "== guru: end, hasil, grading, export =="
+END="$(api "$JAR_G" POST "/api/quizzes/$QUIZ_ID/end")"
+check "end quiz" "$(jq -r '.data.message' <<<"$END")" "Ujian diakhiri"
+RESULTS="$(api "$JAR_G" GET "/api/quizzes/$QUIZ_ID/results")"
+check "siswa3 absent" "$(jq -r '.data.participants | map(select(.status == "absent")) | length >= 1' <<<"$RESULTS")" "true"
+check "siswa1 terminated" "$(jq -r '.data.participants | map(select(.status == "terminated")) | length' <<<"$RESULTS")" "1"
 
-step "Siswa bergabung"
-STOKEN=$(curl -sS -X POST "$BASE/api/auth/token" \
-  -H 'Content-Type: application/json' \
-  -d "{\"email\":\"$STUDENT_EMAIL\",\"password\":\"Siswa#12345\"}")
-check "login siswa" "$STOKEN" '.data.tokens.accessToken != null'
-SISWA=$(echo "$STOKEN" | jq -r '.data.tokens.accessToken')
-AUTH_SISWA=(-H "Authorization: Bearer $SISWA")
+GRADING="$(api "$JAR_G" GET "/api/quizzes/$QUIZ_ID/grading")"
+GPID="$(jq -r --argjson p "$PID2" '.data[] | select(.participantId == $p) | .participantId' <<<"$GRADING")"
+check "antrean grading siswa2" "$GPID" "$PID2"
+SHEET="$(api "$JAR_G" GET "/api/quizzes/$QUIZ_ID/grading/$PID2")"
+ANSWER_ID="$(jq -r '.data.items[] | select(.type == "essay") | .answerId' <<<"$SHEET")"
+GRADE="$(api "$JAR_G" PATCH "/api/quizzes/$QUIZ_ID/grading/answers/$ANSWER_ID" '{"pointsAwarded":1.5}')"
+check "grading esai disimpan" "$(jq -r '.data.message' <<<"$GRADE")" "Penilaian disimpan"
+SHEET2="$(api "$JAR_G" GET "/api/quizzes/$QUIZ_ID/grading/$PID2")"
+check "nilai esai tersimpan" "$(jq -r --arg a "$ANSWER_ID" '.data.items[] | select(.answerId == $a) | .pointsAwarded' <<<"$SHEET2")" "1.5"
 
-JOIN=$(curl -sS "${AUTH_SISWA[@]}" -X POST "$BASE/api/student/quizzes/join" \
-  -H 'Content-Type: application/json' -d "{\"joinCode\":\"$JOIN_CODE\"}")
-check "siswa join waiting room" "$JOIN" '.data.status == "JOINED"'
-PID=$(echo "$JOIN" | jq -r '.data.participantId')
+EXPORT="$(api "$JAR_G" GET "/api/quizzes/$QUIZ_ID/export?format=csv" '' -o /dev/null -w '%{http_code}')"
+check "export csv 200" "$EXPORT" "200"
 
-WR=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/quizzes/$QUIZ_ID/waiting-room")
-check "waiting room menampilkan peserta" "$WR" '.data.summary.joined >= 1 and .data.summary.canStart'
+echo "== monitoring & waiting room =="
+WR="$(api "$JAR_G" GET "/api/quizzes/$QUIZ_ID/waiting-room")"
+check "waiting-room total 10" "$(jq -r '.data.counts.total' <<<"$WR")" "10"
+MON="$(api "$JAR_G" GET "/api/quizzes/$QUIZ_ID/monitor")"
+check_contains "monitor memuat violationTotals" "$MON" "violationTotals"
 
-step "Mulai quiz dan kerjakan"
-STARTED=$(curl -sS "${AUTH_GURU[@]}" -X POST "$BASE/api/quizzes/$QUIZ_ID/start")
-check "POST start" "$STARTED" '.data.status == "ONGOING"'
-
-FETCH=$(curl -sS "${AUTH_SISWA[@]}" "$BASE/api/student/participants/$PID/questions")
-check "siswa menerima soal" "$FETCH" '(.data.questions | length) > 0'
-check "kunci jawaban tidak ikut terkirim" "$FETCH" '[.data.questions[].options[] | has("isCorrect")] | any | not'
-
-ANS=$(echo "$FETCH" | jq -c '{answers: [.data.questions[] | {questionId: .questionId, selectedOptionId: .options[0].id}]}')
-SAVE=$(curl -sS "${AUTH_SISWA[@]}" -X POST "$BASE/api/student/participants/$PID/answers" \
-  -H 'Content-Type: application/json' -d "$ANS")
-check "autosave jawaban" "$SAVE" '.data.saved > 0'
-
-HB=$(curl -sS "${AUTH_SISWA[@]}" -X POST "$BASE/api/student/participants/$PID/heartbeat" \
-  -H 'Content-Type: application/json' -d '{"currentQuestionIndex":0}')
-check "heartbeat sinkron sisa waktu" "$HB" '.data.active and .data.remainingSeconds > 0'
-
-step "Pelanggaran dan monitoring"
-V1=$(curl -sS "${AUTH_SISWA[@]}" -X POST "$BASE/api/student/participants/$PID/violations" \
-  -H 'Content-Type: application/json' -d '{"type":"TAB_SWITCH","durationMs":3000}')
-check "rekam pelanggaran tunggal" "$V1" '.data.totalViolations == 1'
-
-V2=$(curl -sS "${AUTH_SISWA[@]}" -X POST "$BASE/api/student/participants/$PID/violations" \
-  -H 'Content-Type: application/json' \
-  -d '{"violations":[{"type":"PASTE_ATTEMPT"},{"type":"MULTIPLE_FACES"}]}')
-check "rekam pelanggaran batch" "$V2" '.data.totalViolations == 3'
-check "diskualifikasi otomatis di batas maks" "$V2" '.data.disqualified'
-
-MON=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/quizzes/$QUIZ_ID/monitor")
-check "monitor menampilkan total alert" "$MON" '.data.summary.totalAlerts == 3'
-check "monitor merinci kategori pelanggaran" "$MON" \
-  '[.data.participants[] | select(.participantId == "'"$PID"'")][0].violationCategories | length >= 2'
-
-DETAIL=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/quizzes/$QUIZ_ID/participants/$PID")
-check "detail peserta memuat linimasa" "$DETAIL" '(.data.violations.timeline | length) == 3'
-
-BLOCKED=$(curl -sS "${AUTH_SISWA[@]}" -X POST "$BASE/api/student/participants/$PID/answers" \
-  -H 'Content-Type: application/json' -d "$ANS")
-check "peserta terdiskualifikasi tidak bisa menjawab" "$BLOCKED" '.success == false'
-
-step "Akhiri dan ambil hasil"
-ENDED=$(curl -sS "${AUTH_GURU[@]}" -X POST "$BASE/api/quizzes/$QUIZ_ID/end")
-check "POST end" "$ENDED" '.data.status == "COMPLETED"'
-
-RES=$(curl -sS "${AUTH_GURU[@]}" "$BASE/api/quizzes/$QUIZ_ID/results")
-check "leaderboard terbentuk" "$RES" '(.data.leaderboard | length) > 0'
-check "statistik terhitung" "$RES" '.data.statistics.totalAlerts == 3'
-
-CODE=$(curl -sS -o /dev/null -w '%{http_code}' "${AUTH_GURU[@]}" \
-  "$BASE/api/quizzes/$QUIZ_ID/export?format=xlsx")
-[ "$CODE" = "200" ] && ok "export xlsx" || bad "export xlsx (HTTP $CODE)"
-
-step "Kontrol akses"
-FORBID=$(curl -sS "${AUTH_SISWA[@]}" "$BASE/api/quizzes/$QUIZ_ID/monitor")
-check "siswa tidak bisa membuka monitoring" "$FORBID" '.error.code == "FORBIDDEN"'
-
-ANON=$(curl -sS "$BASE/api/users")
-check "request anonim ditolak" "$ANON" '.error.code == "UNAUTHORIZED"'
-
-printf '\n\033[1mHasil: %d lulus, %d gagal\033[0m\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
+echo
+echo "HASIL: $PASS lolos, $FAIL gagal"
+[ "$FAIL" -eq 0 ] || exit 1

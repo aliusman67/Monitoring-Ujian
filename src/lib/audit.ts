@@ -6,10 +6,10 @@ import { clientIp } from './http';
  * tidak boleh membatalkan operasi bisnis yang sudah berhasil.
  */
 export function writeAudit(params: {
-  actorId?: string | null;
+  actorId?: number | null;
   action: string;
   entityType: string;
-  entityId?: string | null;
+  entityId?: string | number | null;
   metadata?: Record<string, unknown>;
   request?: Request;
 }): void {
@@ -19,7 +19,7 @@ export function writeAudit(params: {
         actorId: params.actorId ?? null,
         action: params.action,
         entityType: params.entityType,
-        entityId: params.entityId ?? null,
+        entityId: params.entityId == null ? null : String(params.entityId),
         metadata: (params.metadata ?? undefined) as never,
         ipAddress: params.request ? clientIp(params.request) : undefined,
       },

@@ -11,10 +11,9 @@ import { getRedis, getRedisSubscriber, key, NODE_ID } from '../redis';
  *      diabaikan oleh pengirim itu sendiri karena ia sudah dispatch lokal,
  *      sehingga tidak ada duplikasi/frame loop.
  *
- * Redis mati atau tidak dikonfigurasi => perilaku persis seperti versi lama:
- * hanya instance yang memegang request siswa yang bisa menerbitkan event ke
- * listener di proses yang sama. Endpoint polling `/monitor` tetap fallback
- * resmi untuk klien mobile.
+ * Redis mati atau tidak dikonfigurasi => hanya instance yang memegang request
+ * siswa yang bisa menerbitkan event ke listener di proses yang sama. Endpoint
+ * polling `/monitor` tetap fallback resmi untuk klien.
  */
 
 export type MonitorEventType =
@@ -22,7 +21,7 @@ export type MonitorEventType =
   | 'participant.started'
   | 'participant.submitted'
   | 'participant.kicked'
-  | 'participant.disqualified'
+  | 'participant.terminated'
   | 'participant.heartbeat'
   | 'violation.recorded'
   | 'quiz.started'
@@ -30,7 +29,7 @@ export type MonitorEventType =
 
 export interface MonitorEvent {
   type: MonitorEventType;
-  quizId: string;
+  quizId: number;
   payload: Record<string, unknown>;
   at: string;
 }
@@ -38,12 +37,12 @@ export interface MonitorEvent {
 type Listener = (event: MonitorEvent) => void;
 
 const globalForBus = globalThis as unknown as {
-  __monitorBus?: Map<string, Set<Listener>>;
+  __monitorBus?: Map<number, Set<Listener>>;
 };
 
-const channels: Map<string, Set<Listener>> = (globalForBus.__monitorBus ??= new Map());
+const channels: Map<number, Set<Listener>> = (globalForBus.__monitorBus ??= new Map());
 
-const channelName = (quizId: string) => key('monitor', quizId);
+const channelName = (quizId: number) => key('monitor', String(quizId));
 
 function dispatchLocal(event: MonitorEvent): void {
   const listeners = channels.get(event.quizId);
@@ -87,7 +86,7 @@ function ensureSubscriber(): boolean {
   return true;
 }
 
-export function subscribe(quizId: string, listener: Listener): () => void {
+export function subscribe(quizId: number, listener: Listener): () => void {
   const listeners = channels.get(quizId) ?? new Set<Listener>();
   const wasEmpty = listeners.size === 0;
   listeners.add(listener);
@@ -114,11 +113,7 @@ export function subscribe(quizId: string, listener: Listener): () => void {
   };
 }
 
-export function publish(
-  quizId: string,
-  type: MonitorEventType,
-  payload: Record<string, unknown> = {},
-): void {
+export function publish(quizId: number, type: MonitorEventType, payload: Record<string, unknown> = {}): void {
   const event: MonitorEvent = { type, quizId, payload, at: new Date().toISOString() };
 
   dispatchLocal(event);
@@ -133,6 +128,11 @@ export function publish(
     .catch((error) => console.warn('[event-bus] publish Redis gagal:', (error as Error).message));
 }
 
-export function subscriberCount(quizId: string): number {
+/** Alias semantik untuk event tingkat quiz (start/end). */
+export function publishQuizEvent(quizId: number, type: MonitorEventType, payload: Record<string, unknown> = {}): void {
+  publish(quizId, type, payload);
+}
+
+export function subscriberCount(quizId: number): number {
   return channels.get(quizId)?.size ?? 0;
 }

@@ -1,125 +1,68 @@
-import { Difficulty, QuestionType } from '@prisma/client';
 import { z } from 'zod';
-import { paginationSchema, uuidSchema } from './common';
+import { idSchema, paginationSchema } from './common';
 
-const optionSchema = z.object({
-  label: z.string().trim().min(1).max(5),
-  text: z.string().trim().min(1, 'Teks opsi wajib diisi').max(2000),
-  imageUrl: z.string().url().max(500).nullable().optional(),
+export const questionTypeSchema = z.enum(['multiple_choice', 'essay']);
+
+export const optionInputSchema = z.object({
+  optionLabel: z.string().trim().min(1, 'Label opsi wajib diisi').max(10),
+  optionText: z.string().trim().min(1, 'Teks opsi wajib diisi'),
   isCorrect: z.boolean().default(false),
 });
 
-const baseQuestion = {
-  subjectId: uuidSchema.nullable().optional(),
-  type: z.nativeEnum(QuestionType).default(QuestionType.MULTIPLE_CHOICE),
-  difficulty: z.nativeEnum(Difficulty).default(Difficulty.MEDIUM),
-  gradeLevel: z.coerce.number().int().min(1).max(12).nullable().optional(),
-  text: z.string().trim().min(5, 'Teks soal minimal 5 karakter').max(5000),
-  imageUrl: z.string().url().max(500).nullable().optional(),
-  points: z.coerce.number().int().min(1).max(100).default(1),
-  explanation: z.string().trim().max(2000).nullable().optional(),
-  answerKey: z.string().trim().max(1000).nullable().optional(),
-  tags: z.array(z.string().trim().max(40)).max(10).default([]),
-};
+export const createQuestionGroupSchema = z.object({
+  title: z.string().trim().min(3, 'Judul minimal 3 karakter').max(200),
+  description: z.string().trim().max(2000).optional().nullable(),
+});
 
-interface QuestionShape {
-  type: QuestionType;
-  answerKey?: string | null;
-  options?: Array<{ label: string; isCorrect: boolean }>;
-}
+export const updateQuestionGroupSchema = createQuestionGroupSchema
+  .partial()
+  .extend({ status: z.enum(['active', 'archived']).optional() })
+  .refine((data) => Object.keys(data).length > 0, { message: 'Tidak ada perubahan yang dikirim' });
+
+export const listQuestionGroupsSchema = paginationSchema.extend({
+  status: z.enum(['active', 'archived']).optional(),
+});
 
 /**
- * Aturan konsistensi tipe soal vs opsi/kunci jawaban. Dijalankan di validator
- * agar soal cacat tidak pernah masuk bank soal - soal tanpa kunci jawaban baru
- * ketahuan saat ujian berlangsung, dan saat itu sudah terlambat.
+ * Aturan per tipe:
+ *   - multiple_choice: minimal 2 opsi, label unik, tepat satu jawaban benar
+ *   - essay: tanpa opsi; penilaian manual oleh guru
  */
-function refineQuestion(data: QuestionShape, ctx: z.RefinementCtx): void {
-  const options = data.options ?? [];
-  const correctCount = options.filter((o) => o.isCorrect).length;
-
-  if (data.type === QuestionType.SHORT_ANSWER) {
-    if (!data.answerKey) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['answerKey'],
-        message: 'Soal isian singkat wajib memiliki kunci jawaban',
-      });
-    }
-    return;
-  }
-
-  if (options.length < 2) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['options'],
-      message: 'Soal pilihan wajib memiliki minimal 2 opsi',
-    });
-    return;
-  }
-
-  const labels = options.map((o) => o.label.toUpperCase());
-  if (new Set(labels).size !== labels.length) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['options'],
-      message: 'Label opsi tidak boleh duplikat',
-    });
-  }
-
-  if (data.type === QuestionType.TRUE_FALSE && options.length !== 2) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['options'],
-      message: 'Soal benar/salah harus memiliki tepat 2 opsi',
-    });
-  }
-
-  if (data.type === QuestionType.MULTIPLE_ANSWER) {
-    if (correctCount < 2) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ['options'],
-        message: 'Soal jawaban ganda harus memiliki minimal 2 opsi benar',
-      });
-    }
-  } else if (correctCount !== 1) {
-    ctx.addIssue({
-      code: z.ZodIssueCode.custom,
-      path: ['options'],
-      message: 'Harus ada tepat satu opsi yang ditandai benar',
-    });
-  }
-}
-
 export const createQuestionSchema = z
   .object({
-    ...baseQuestion,
-    options: z.array(optionSchema).max(6).default([]),
+    questionGroupId: idSchema,
+    type: questionTypeSchema,
+    content: z.string().trim().min(3, 'Isi soal minimal 3 karakter'),
+    points: z.coerce.number().min(0.25, 'Poin minimal 0,25').max(1000, 'Poin maksimal 1000').default(1),
+    explanation: z.string().trim().max(5000).optional().nullable(),
+    imageUrl: z.string().url('URL gambar tidak valid').max(500).optional().nullable(),
+    options: z.array(optionInputSchema).max(10, 'Maksimal 10 opsi').optional(),
   })
-  .superRefine(refineQuestion);
-
-export const updateQuestionSchema = z
-  .object({
-    ...baseQuestion,
-    options: z.array(optionSchema).max(6).default([]),
-    isActive: z.boolean().optional(),
-  })
-  .superRefine(refineQuestion);
+  .superRefine((data, ctx) => {
+    if (data.type === 'multiple_choice') {
+      if (!data.options || data.options.length < 2) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Soal pilihan ganda minimal memiliki 2 opsi' });
+        return;
+      }
+      const labels = data.options.map((option) => option.optionLabel.toUpperCase());
+      if (new Set(labels).size !== labels.length) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Label opsi harus unik (A, B, C, ...)' });
+      }
+      if (data.options.filter((option) => option.isCorrect).length !== 1) {
+        ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Tepat satu opsi harus ditandai sebagai jawaban benar' });
+      }
+    } else if (data.options && data.options.length > 0) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['options'], message: 'Soal esai tidak memakai opsi jawaban' });
+    }
+  });
 
 export const listQuestionsSchema = paginationSchema.extend({
-  subjectId: uuidSchema.optional(),
-  type: z.nativeEnum(QuestionType).optional(),
-  difficulty: z.nativeEnum(Difficulty).optional(),
-  gradeLevel: z.coerce.number().int().min(1).max(12).optional(),
-  createdById: uuidSchema.optional(),
-  isActive: z
-    .enum(['true', 'false'])
-    .transform((value) => value === 'true')
-    .optional(),
+  groupId: idSchema.optional(),
+  type: questionTypeSchema.optional(),
 });
 
 export const importQuestionsQuerySchema = z.object({
-  subjectId: uuidSchema.optional(),
+  groupId: idSchema,
 });
 
 export const questionTemplateQuerySchema = z.object({
@@ -127,4 +70,3 @@ export const questionTemplateQuerySchema = z.object({
 });
 
 export type CreateQuestionInput = z.infer<typeof createQuestionSchema>;
-export type UpdateQuestionInput = z.infer<typeof updateQuestionSchema>;

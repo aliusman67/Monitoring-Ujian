@@ -31,9 +31,14 @@ RUN apk add --no-cache openssl libc6-compat
 
 # ---------- deps ----------
 FROM base AS deps
-COPY package.json package-lock.json* ./
+# Lockfile TANPA glob `*`: `npm ci` menolak jalan tanpa package-lock.json dan
+# error-nya membingungkan bila file hilang dari context - lebih baik gagal
+# cepat dan jelas di langkah COPY ini.
+COPY package.json package-lock.json ./
 # devDependencies ikut: `prisma` CLI dibutuhkan `prisma generate` di kedua stage.
-RUN npm ci
+# Cache mount BuildKit: unduhan npm dipakai ulang antar-build (lebih cepat,
+# tetap deterministik karena `npm ci` menghapus node_modules lama).
+RUN --mount=type=cache,target=/root/.npm npm ci --no-audit --no-fund
 
 # ---------- development ----------
 # ENV dev vs prod dibedakan di sini. Perubahan perilaku aplikasi yang membaca
@@ -69,7 +74,9 @@ COPY . .
 # melakukan COPY darinya - pastikan direktamanya SELALU ada agar build tidak
 # gagal saat folder tersebut terhapus dari repo.
 RUN mkdir -p public
-RUN npx prisma generate && npm run build
+# `npm run build` sudah = `prisma generate && next build` (lihat package.json),
+# jadi generate TIDAK diulang di sini.
+RUN npm run build
 
 # ---------- production ----------
 FROM base AS production

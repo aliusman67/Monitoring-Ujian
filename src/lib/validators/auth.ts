@@ -1,11 +1,12 @@
 import { z } from 'zod';
-import { emailSchema, passwordSchema } from './common';
+import { passwordSchema } from './common';
 
+/** Login menerima username ATAU email (kolom email kini opsional di skema). */
 export const loginSchema = z.object({
-  email: emailSchema,
+  identifier: z.string().trim().min(1, 'Username atau email wajib diisi').max(255),
   password: z.string().min(1, 'Password wajib diisi'),
   /** Khusus klien mobile: mengikat refresh token ke perangkat. */
-  deviceId: z.string().trim().max(128).optional(),
+  deviceId: z.string().trim().max(255).optional(),
 });
 
 export const refreshSchema = z.object({
@@ -13,12 +14,12 @@ export const refreshSchema = z.object({
 });
 
 export const forgotPasswordSchema = z.object({
-  email: emailSchema,
+  identifier: z.string().trim().min(1, 'Username atau email wajib diisi').max(255),
 });
 
 export const resetPasswordSchema = z.object({
   token: z.string().min(1, 'Token reset wajib diisi'),
-  password: passwordSchema,
+  newPassword: passwordSchema,
 });
 
 export const changePasswordSchema = z.object({

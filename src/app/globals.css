@@ -1,0 +1,50 @@
+@import 'tailwindcss';
+
+/*
+ * Design tokens diekstrak dari Figma "Aplikasi-PKM" (layar Login 5:289 dan
+ * Dashboard 5:403). File Figma tidak memuat variables, jadi nilai literal
+ * dibakukan di sini dan seluruh slicing wajib memakai token ini.
+ */
+@theme {
+  --font-sans: var(--font-inter), ui-sans-serif, system-ui, -apple-system, sans-serif;
+
+  /* Permukaan */
+  --color-canvas: #f4fbf7;
+  --color-surface: #ffffff;
+  --color-surface-soft: #f9fdfb;
+
+  /* Brand & teks */
+  --color-primary: #059669;
+  --color-primary-strong: #047857;
+  --color-primary-soft: #ecfdf5;
+  --color-brand: #064e3b;
+  --color-ink: #111827;
+  --color-muted: #6b7280;
+  --color-line: #e6f4ed;
+  --color-line-strong: #d1e7dc;
+
+  /* Status */
+  --color-danger: #dc2626;
+  --color-danger-soft: #fef2f2;
+  --color-warning: #d97706;
+  --color-warning-soft: #fffbeb;
+  --color-info: #2563eb;
+  --color-info-soft: #eff6ff;
+
+  /* Bentuk */
+  --radius-card: 12px;
+  --radius-field: 8px;
+
+  /* Bayangan kartu autentikasi */
+  --shadow-card: 0 16px 48px 0 rgb(6 78 59 / 0.13);
+  --shadow-panel: 0 8px 24px 0 rgb(6 78 59 / 0.08);
+}
+
+html,
+body {
+  height: 100%;
+}
+
+body {
+  @apply bg-canvas font-sans text-ink antialiased;
+}

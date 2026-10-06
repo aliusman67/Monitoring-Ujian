@@ -1,215 +1,164 @@
-import { Prisma, Role } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok, parseBody } from '@/lib/http';
-import { invalidateUserCache, requireAdmin, requireStaff } from '@/lib/auth';
+import { ApiError, assertId, handle, noContent, ok, parseBody } from '@/lib/http';
+import { requireAdmin, invalidateUserCache } from '@/lib/auth';
 import { hashPassword } from '@/lib/crypto';
-import { writeAudit } from '@/lib/audit';
-import { uuidSchema } from '@/lib/validators/common';
 import { updateUserSchema } from '@/lib/validators/user';
+import { revokeAllAuthSessions, revokeAllSessions } from '@/lib/session';
+import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: Promise<{ id: string }> };
-
-/** Field aman untuk dikirim ke klien - sengaja tanpa passwordHash. */
-const userSelect = {
-  id: true,
-  email: true,
-  fullName: true,
-  role: true,
-  nis: true,
-  nip: true,
-  phone: true,
-  gender: true,
-  avatarUrl: true,
-  isActive: true,
-  mustChangePw: true,
-  lastLoginAt: true,
-  deactivatedAt: true,
-  createdAt: true,
-  updatedAt: true,
-  enrollments: {
-    select: { classroom: { select: { id: true, name: true, gradeLevel: true, academicYear: true } } },
-  },
-} satisfies Prisma.UserSelect;
-
-/** GET /api/users/{id} - detail pengguna beserta ringkasan aktivitas sesuai peran. */
-export const GET = handle(async (request: Request, { params }: RouteContext) => {
-  await requireStaff(request);
-  const { id } = await params;
-  uuidSchema.parse(id);
+/** GET /api/users/{id} - detail pengguna (admin). */
+export const GET = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
+  await requireAdmin(request);
+  const { id } = await context.params;
+  const userId = assertId(id);
 
   const user = await prisma.user.findUnique({
-    where: { id },
+    where: { id: userId },
     select: {
-      ...userSelect,
-      _count: { select: { createdQuizzes: true, createdQuestions: true, participations: true } },
+      id: true,
+      username: true,
+      name: true,
+      email: true,
+      phone: true,
+      gender: true,
+      avatarUrl: true,
+      status: true,
+      mustChangePw: true,
+      lastLoginAt: true,
+      deactivatedAt: true,
+      createdAt: true,
+      role: { select: { name: true } },
+      siswa: {
+        select: {
+          nis: true,
+          studentClasses: {
+            select: { class: { select: { id: true, name: true, academicYearId: true } } },
+          },
+        },
+      },
+      guru: { select: { nip: true } },
     },
   });
-  if (!user) throw ApiError.notFound('Pengguna tidak ditemukan');
+  if (!user) throw ApiError.notFound();
 
-  const { enrollments, _count, ...rest } = user;
-
-  // Guru diukur dari produksinya, siswa dari partisipasinya.
-  const summary =
-    rest.role === Role.TEACHER
-      ? { createdQuizzes: _count.createdQuizzes, createdQuestions: _count.createdQuestions }
-      : rest.role === Role.STUDENT
-        ? { joinedQuizzes: _count.participations }
-        : {};
-
+  const { role, siswa, guru, ...rest } = user;
   return ok({
     ...rest,
-    classrooms: enrollments.map((e) => e.classroom),
-    summary,
+    role: role.name,
+    nis: siswa?.nis ?? null,
+    nip: guru?.nip ?? null,
+    classes: siswa?.studentClasses.map((entry) => entry.class) ?? [],
   });
 });
 
-/**
- * PATCH /api/users/{id} - perbarui pengguna (admin).
- *
- * Mengganti password atau menonaktifkan akun langsung mencabut seluruh sesi dan
- * refresh token milik pengguna, sehingga kredensial lama tidak bisa dipakai lagi.
- */
-export const PATCH = handle(async (request: Request, { params }: RouteContext) => {
+/** PATCH /api/users/{id} - perbarui profil / status (admin). */
+export const PATCH = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireAdmin(request);
-  const { id } = await params;
-  uuidSchema.parse(id);
+  const { id } = await context.params;
+  const userId = assertId(id);
   const body = await parseBody(request, updateUserSchema);
 
-  const existing = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
-  if (!existing) throw ApiError.notFound('Pengguna tidak ditemukan');
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, status: true, siswa: { select: { id: true } } },
+  });
+  if (!existing) throw ApiError.notFound();
 
-  // Konsistensi identitas-role, sejajar dengan skema create: NIS milik siswa,
-  // NIP milik guru/admin. Tanpa ini PATCH bisa memasang NIP ke akun siswa atau
-  // menanggalkan identifier login yang dipakai pembangkit password default.
-  if (body.nis !== undefined && existing.role !== Role.STUDENT) {
-    throw ApiError.unprocessable('NIS hanya dapat dipasang pada akun siswa');
-  }
-  if (body.nip !== undefined && existing.role === Role.STUDENT) {
-    throw ApiError.unprocessable('NIP tidak dapat dipasang pada akun siswa');
+  if (body.status === 'inactive' && auth.user.id === userId) {
+    throw ApiError.unprocessable('Anda tidak dapat menonaktifkan akun sendiri');
   }
 
-  // Validasi keunikan dengan pesan jelas sebelum menyentuh database.
-  if (body.email || body.nis || body.nip) {
-    const [emailClash, nisClash, nipClash] = await Promise.all([
-      body.email
-        ? prisma.user.findFirst({ where: { email: body.email, id: { not: id } }, select: { id: true } })
-        : null,
-      body.nis
-        ? prisma.user.findFirst({ where: { nis: body.nis, id: { not: id } }, select: { id: true } })
-        : null,
-      body.nip
-        ? prisma.user.findFirst({ where: { nip: body.nip, id: { not: id } }, select: { id: true } })
-        : null,
-    ]);
-    if (emailClash) throw ApiError.conflict('Email sudah terdaftar');
-    if (nisClash) throw ApiError.conflict('NIS sudah terdaftar');
-    if (nipClash) throw ApiError.conflict('NIP sudah terdaftar');
-  }
+  const { classId, nis, nip, status, password, ...profile } = body;
 
-  const now = new Date();
-  const data: Prisma.UserUpdateInput = {};
-  if (body.email !== undefined) data.email = body.email;
-  if (body.fullName !== undefined) data.fullName = body.fullName;
-  if (body.phone !== undefined) data.phone = body.phone;
-  if (body.gender !== undefined) data.gender = body.gender;
-  if (body.avatarUrl !== undefined) data.avatarUrl = body.avatarUrl;
-  if (body.nis !== undefined) data.nis = body.nis;
-  if (body.nip !== undefined) data.nip = body.nip;
-
-  if (body.isActive !== undefined) {
-    data.isActive = body.isActive;
-    data.deactivatedAt = body.isActive ? null : now;
-  }
-
-  const passwordChanged = body.password !== undefined;
-  if (passwordChanged) data.passwordHash = await hashPassword(body.password!);
-
-  // Cabut akses saat kredensial berubah atau akun dinonaktifkan.
-  const revokeAccess = passwordChanged || body.isActive === false;
-
-  // Sinkronisasi kelas hanya untuk siswa; null berarti keluarkan dari semua kelas.
-  const syncEnrollment = existing.role === Role.STUDENT && body.classroomId !== undefined;
-  if (syncEnrollment && body.classroomId) {
-    const classroom = await prisma.classroom.findUnique({ where: { id: body.classroomId }, select: { id: true } });
-    if (!classroom) throw ApiError.notFound('Kelas tidak ditemukan');
-  }
-
-  const ops: Prisma.PrismaPromise<unknown>[] = [prisma.user.update({ where: { id }, data })];
-
-  if (syncEnrollment) {
-    // Hapus enrollment lama lalu buat yang baru (model satu-kelas per siswa).
-    ops.push(prisma.classEnrollment.deleteMany({ where: { studentId: id } }));
-    if (body.classroomId) {
-      ops.push(prisma.classEnrollment.create({ data: { studentId: id, classroomId: body.classroomId } }));
+  await prisma.$transaction(async (tx) => {
+    const data: Record<string, unknown> = { ...profile };
+    if (status) {
+      data.status = status;
+      data.deactivatedAt = status === 'inactive' ? new Date() : null;
     }
+    if (password) data.passwordHash = await hashPassword(password);
+    await tx.user.update({ where: { id: userId }, data });
+
+    if (nis && existing.siswa) {
+      await tx.siswa.update({ where: { userId }, data: { nis } });
+    }
+    if (nip) {
+      await tx.guru.update({ where: { userId }, data: { nip } });
+    }
+    if (classId !== undefined && existing.siswa) {
+      await tx.studentClass.deleteMany({ where: { studentId: existing.siswa.id } });
+      if (classId !== null) {
+        await tx.studentClass.create({ data: { studentId: existing.siswa.id, classId } });
+      }
+    }
+  });
+
+  if (status === 'inactive') {
+    await Promise.all([revokeAllSessions(userId), revokeAllAuthSessions(userId)]);
   }
-
-  if (revokeAccess) {
-    ops.push(
-      prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
-      prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
-    );
-  }
-
-  await prisma.$transaction(ops);
-
-  // Profil/aktivasi berubah -> buang cache bearer untuk user ini seketika.
-  invalidateUserCache(id);
+  invalidateUserCache(userId);
 
   writeAudit({
     actorId: auth.user.id,
-    action: 'user.update',
+    action: status === 'inactive' ? 'user.deactivate' : 'user.update',
     entityType: 'user',
-    entityId: id,
-    metadata: { fields: Object.keys(body), revokeAccess },
+    entityId: userId,
     request,
   });
 
-  const updated = await prisma.user.findUniqueOrThrow({ where: { id }, select: userSelect });
-  const { enrollments, ...rest } = updated;
-  return ok({
-    ...rest,
-    classrooms: rest.role === Role.STUDENT ? enrollments.map((e) => e.classroom) : undefined,
-  });
+  return ok({ message: 'Pengguna diperbarui' });
 });
 
 /**
- * DELETE /api/users/{id} - nonaktifkan pengguna (soft delete).
- *
- * Data historis ujian wajib tetap utuh untuk audit, jadi pengguna dinonaktifkan,
- * bukan dihapus. Admin tidak boleh menonaktifkan dirinya sendiri agar sistem
- * tidak terkunci tanpa administrator.
+ * DELETE /api/users/{id} - penonaktifan (soft delete) sesuai kebijakan:
+ * penghapusan baris merusak jejak hasil ujian & audit. `?hard=true` hanya
+ * boleh bila pengguna belum pernah punya riwayat ujian/quiz.
  */
-export const DELETE = handle(async (request: Request, { params }: RouteContext) => {
+export const DELETE = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireAdmin(request);
-  const { id } = await params;
-  uuidSchema.parse(id);
+  const { id } = await context.params;
+  const userId = assertId(id);
+  const hard = new URL(request.url).searchParams.get('hard') === 'true';
 
-  if (auth.user.id === id) {
-    throw ApiError.unprocessable('Anda tidak dapat menonaktifkan akun Anda sendiri');
+  const existing = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, status: true },
+  });
+  if (!existing) throw ApiError.notFound();
+  if (auth.user.id === userId) {
+    throw ApiError.unprocessable('Anda tidak dapat menghapus akun sendiri');
   }
 
-  const user = await prisma.user.findUnique({ where: { id }, select: { id: true } });
-  if (!user) throw ApiError.notFound('Pengguna tidak ditemukan');
+  if (hard) {
+    const [participations, ownedQuizzes, ownedGroups] = await prisma.$transaction([
+      prisma.quizParticipant.count({ where: { userId } }),
+      prisma.quiz.count({ where: { createdBy: userId } }),
+      prisma.questionGroup.count({ where: { createdBy: userId } }),
+    ]);
+    if (participations > 0 || ownedQuizzes > 0 || ownedGroups > 0) {
+      throw ApiError.conflict(
+        'Pengguna memiliki riwayat ujian atau konten; gunakan penonaktifan (soft delete)',
+      );
+    }
+    await prisma.user.delete({ where: { id: userId } });
+  } else {
+    await prisma.user.update({
+      where: { id: userId },
+      data: { status: 'inactive', deactivatedAt: new Date() },
+    });
+    await Promise.all([revokeAllSessions(userId), revokeAllAuthSessions(userId)]);
+  }
 
-  const now = new Date();
-  await prisma.$transaction([
-    prisma.user.update({ where: { id }, data: { isActive: false, deactivatedAt: now } }),
-    prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
-    prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
-  ]);
-
-  invalidateUserCache(id);
-
+  invalidateUserCache(userId);
   writeAudit({
     actorId: auth.user.id,
-    action: 'user.deactivate',
+    action: hard ? 'user.hard_delete' : 'user.deactivate',
     entityType: 'user',
-    entityId: id,
+    entityId: userId,
     request,
   });
 
-  return ok({ message: 'Pengguna berhasil dinonaktifkan' });
+  return noContent();
 });

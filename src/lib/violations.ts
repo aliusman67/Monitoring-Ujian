@@ -1,54 +1,39 @@
-import { ViolationSeverity, ViolationType } from '@prisma/client';
+import { prisma } from './prisma';
+import { CATEGORY_LABELS, type ViolationCategory } from './violation-catalog';
 
 /**
- * Pengelompokan jenis pelanggaran untuk tampilan "detail kategori pelanggaran"
- * di live monitoring dan halaman hasil (collapsible per kategori).
+ * Katalog jenis pelanggaran kini hidup di tabel `violation_types` (di-seed dari
+ * src/lib/violation-catalog.ts). File ini menyediakan cache proses + helper
+ * pengelompokan kategori untuk monitoring & export.
  */
 
-export type ViolationCategory = 'FOCUS' | 'NAVIGATION' | 'INPUT' | 'CAMERA' | 'OTHER';
+export type { ViolationCategory };
+export { CATEGORY_LABELS };
 
-interface ViolationMeta {
-  category: ViolationCategory;
+export interface ViolationMeta {
+  code: string;
   label: string;
-  defaultSeverity: ViolationSeverity;
+  category: ViolationCategory;
 }
 
-export const VIOLATION_CATALOG: Record<ViolationType, ViolationMeta> = {
-  TAB_SWITCH: { category: 'FOCUS', label: 'Pindah tab', defaultSeverity: ViolationSeverity.HIGH },
-  WINDOW_BLUR: { category: 'FOCUS', label: 'Jendela kehilangan fokus', defaultSeverity: ViolationSeverity.MEDIUM },
+const CACHE_TTL_MS = 60_000;
+let cache: { map: Map<string, ViolationMeta>; expiresAt: number } | null = null;
 
-  FULLSCREEN_EXIT: { category: 'NAVIGATION', label: 'Keluar dari fullscreen', defaultSeverity: ViolationSeverity.HIGH },
-  PAGE_RELOAD: { category: 'NAVIGATION', label: 'Memuat ulang halaman', defaultSeverity: ViolationSeverity.MEDIUM },
-  PAGE_LEAVE_ATTEMPT: { category: 'NAVIGATION', label: 'Mencoba meninggalkan halaman', defaultSeverity: ViolationSeverity.HIGH },
-
-  COPY_ATTEMPT: { category: 'INPUT', label: 'Upaya menyalin teks', defaultSeverity: ViolationSeverity.MEDIUM },
-  PASTE_ATTEMPT: { category: 'INPUT', label: 'Upaya menempel teks', defaultSeverity: ViolationSeverity.HIGH },
-  RIGHT_CLICK: { category: 'INPUT', label: 'Klik kanan', defaultSeverity: ViolationSeverity.LOW },
-  DEVTOOLS_OPEN: { category: 'INPUT', label: 'Developer tools terbuka', defaultSeverity: ViolationSeverity.HIGH },
-  PRINT_SCREEN: { category: 'INPUT', label: 'Tangkapan layar', defaultSeverity: ViolationSeverity.MEDIUM },
-
-  FACE_NOT_DETECTED: { category: 'CAMERA', label: 'Wajah tidak terdeteksi', defaultSeverity: ViolationSeverity.MEDIUM },
-  MULTIPLE_FACES: { category: 'CAMERA', label: 'Terdeteksi lebih dari satu wajah', defaultSeverity: ViolationSeverity.HIGH },
-  CAMERA_BLOCKED: { category: 'CAMERA', label: 'Kamera tertutup atau mati', defaultSeverity: ViolationSeverity.HIGH },
-
-  NETWORK_DISCONNECT: { category: 'OTHER', label: 'Koneksi terputus', defaultSeverity: ViolationSeverity.LOW },
-  OTHER: { category: 'OTHER', label: 'Lainnya', defaultSeverity: ViolationSeverity.LOW },
-};
-
-export const CATEGORY_LABELS: Record<ViolationCategory, string> = {
-  FOCUS: 'Fokus halaman',
-  NAVIGATION: 'Navigasi & fullscreen',
-  INPUT: 'Input & developer tools',
-  CAMERA: 'Proctoring kamera',
-  OTHER: 'Lainnya',
-};
-
-export function defaultSeverity(type: ViolationType): ViolationSeverity {
-  return VIOLATION_CATALOG[type].defaultSeverity;
+export async function loadViolationTypes(): Promise<Map<string, ViolationMeta>> {
+  if (cache && cache.expiresAt > Date.now()) return cache.map;
+  const rows = await prisma.violationType.findMany();
+  const map = new Map<string, ViolationMeta>(
+    rows.map((row) => [
+      row.code,
+      { code: row.code, label: row.label, category: row.category as ViolationCategory },
+    ]),
+  );
+  cache = { map, expiresAt: Date.now() + CACHE_TTL_MS };
+  return map;
 }
 
 export interface ViolationBreakdownItem {
-  type: ViolationType;
+  typeCode: string;
   label: string;
   count: number;
 }
@@ -60,21 +45,20 @@ export interface ViolationCategoryGroup {
   items: ViolationBreakdownItem[];
 }
 
-/**
- * Ubah hasil `groupBy(type)` menjadi struktur bertingkat kategori -> jenis,
- * siap dipakai komponen collapsible di frontend.
- */
+/** Ubah hasil groupBy(typeCode) menjadi struktur kategori -> jenis. */
 export function groupByCategory(
-  counts: Array<{ type: ViolationType; count: number }>,
+  counts: Array<{ typeCode: string; count: number }>,
+  meta: Map<string, ViolationMeta>,
 ): ViolationCategoryGroup[] {
   const buckets = new Map<ViolationCategory, ViolationBreakdownItem[]>();
 
-  for (const { type, count } of counts) {
+  for (const { typeCode, count } of counts) {
     if (count <= 0) continue;
-    const meta = VIOLATION_CATALOG[type];
-    const list = buckets.get(meta.category) ?? [];
-    list.push({ type, label: meta.label, count });
-    buckets.set(meta.category, list);
+    const info = meta.get(typeCode);
+    if (!info) continue;
+    const list = buckets.get(info.category) ?? [];
+    list.push({ typeCode, label: info.label, count });
+    buckets.set(info.category, list);
   }
 
   const order: ViolationCategory[] = ['FOCUS', 'NAVIGATION', 'INPUT', 'CAMERA', 'OTHER'];

@@ -6,18 +6,28 @@
  *
  * Sumber kebenaran tetap kode + docs/API.md; dokumen ini dipelihara manual —
  * perbarui di sini bila menambah/mengubah endpoint.
+ *
+ * Pasca-migrasi skema (DBML): seluruh id integer (kecuali answerId grading =
+ * string BigInt), enum lowercase, tanpa joinCode/durasi individual —
+ * deadline pengerjaan adalah scheduledEndAt quiz.
  */
 
-const okData = (description: string, schema: Record<string, unknown>) => ({
+const okData = (description: string, schema: Record<string, unknown>, example?: unknown) => ({
   description,
   content: {
     'application/json': {
       schema: { type: 'object', properties: { success: { type: 'boolean', enum: [true] }, data: schema } },
+      ...(example === undefined ? {} : { example: { success: true, data: example } }),
     },
   },
 });
 
-const paginated = (description: string, itemSchema: Record<string, unknown>) => ({
+const paginated = (
+  description: string,
+  itemSchema: Record<string, unknown>,
+  exampleItems?: unknown[],
+  meta?: Record<string, unknown>,
+) => ({
   description,
   content: {
     'application/json': {
@@ -29,11 +39,129 @@ const paginated = (description: string, itemSchema: Record<string, unknown>) => 
           meta: { $ref: '#/components/schemas/PageMeta' },
         },
       },
+      ...(exampleItems === undefined
+        ? {}
+        : {
+            example: {
+              success: true,
+              data: exampleItems,
+              meta: meta ?? { page: 1, perPage: 20, total: exampleItems.length, totalPages: 1 },
+            },
+          }),
     },
   },
 });
 
-const created = (description: string, schema: Record<string, unknown>) => okData(description, schema);
+const created = (description: string, schema: Record<string, unknown>, example?: unknown) => okData(description, schema, example);
+
+/* ------------------------------------------------------------------ *
+ * Nilai contoh untuk `example` respons — id & timestamp konsisten
+ * lintas endpoint agar output Swagger UI mudah ditelusuri
+ * (satu quiz: list → monitor → results → side siswa).
+ * ------------------------------------------------------------------ */
+const X = {
+  adminId: 1,
+  guruId: 3,
+  siswaId: 15,
+  userId: 45,
+  tahunAjaranId: 1,
+  kelas7A: 2,
+  groupId: 1,
+  soalId: 7,
+  quizId: 12,
+  qqId: 40,
+  pesertaId: 501,
+  opsiA: 101,
+  opsiB: 102,
+  answerId: '77001',
+  now: '2026-10-06T02:30:00.000Z',
+  created: '2026-10-01T00:00:00.000Z',
+  start: '2026-10-06T03:00:00.000Z',
+  end: '2026-10-06T06:00:00.000Z',
+};
+
+const xUser = (over: Record<string, unknown> = {}) => ({
+  id: X.userId,
+  username: '20251010',
+  name: 'Andi Pratama',
+  email: 'siswa20251010@smpn5.sch.id',
+  phone: null,
+  gender: 'L',
+  avatarUrl: null,
+  status: 'active',
+  createdAt: X.created,
+  role: 'siswa',
+  nis: '20251010',
+  nip: null,
+  classes: [{ id: X.kelas7A, name: '7A' }],
+  ...over,
+});
+
+const xTeacher = (over: Record<string, unknown> = {}) =>
+  xUser({
+    id: X.guruId,
+    username: '198503152010011002',
+    name: 'Budi Santoso',
+    email: 'budi.guru@smpn5.sch.id',
+    role: 'guru',
+    nis: null,
+    nip: '198503152010011002',
+    classes: [],
+    ...over,
+  });
+
+const xClass = (over: Record<string, unknown> = {}) => ({
+  id: X.kelas7A,
+  name: '7A',
+  status: 'active',
+  academicYear: { id: X.tahunAjaranId, name: '2025/2026' },
+  studentCount: 30,
+  ...over,
+});
+
+const xQuestionBrief = (over: Record<string, unknown> = {}) => ({
+  id: X.soalId,
+  content: 'Hasil dari 15 + 27 adalah ...',
+  type: 'multiple_choice',
+  points: 1,
+  createdAt: X.created,
+  group: { id: X.groupId, title: 'Matematika Bab 1 — Bilangan' },
+  optionCount: 2,
+  ...over,
+});
+
+const xViolationTotals = [
+  { code: 'TAB_SWITCH', label: 'Pindah tab', category: 'FOCUS', count: 2 },
+];
+
+const xViolationCats = [
+  {
+    category: 'FOCUS',
+    label: 'Fokus halaman & aplikasi',
+    count: 2,
+    items: [{ typeCode: 'TAB_SWITCH', label: 'Pindah tab', count: 2 }],
+  },
+];
+
+const xTokens = (over: Record<string, unknown> = {}) => ({
+  tokenType: 'Bearer',
+  accessToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiI0NSIsImlhdCI6MTc1OTY3MjYwMH0.demo',
+  refreshToken: 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJqdGkiOiI5LjVkOGYyYzFhIn0.demo',
+  expiresIn: 1800,
+  refreshExpiresAt: '2026-11-05T02:30:00.000Z',
+  ...over,
+});
+
+const xAuthUser = (over: Record<string, unknown> = {}) => ({
+  id: X.adminId,
+  username: 'admin',
+  name: 'Administrator Sekolah',
+  email: 'admin@smpn5.sch.id',
+  role: 'admin',
+  avatarUrl: null,
+  mustChangePassword: false,
+  ...over,
+});
 
 const error = (...codes: string[]) => ({
   description: `Gagal — salah satu dari: ${codes.join(', ')}`,
@@ -56,52 +184,60 @@ const paginationParams = [
   { $ref: '#/components/parameters/sortDir' },
 ];
 
-const idPath = (description = 'UUID resource') => ({
+const idPath = (description = 'ID integer resource') => ({
   name: 'id',
   in: 'path',
   required: true,
   description,
-  schema: { type: 'string', format: 'uuid' },
+  schema: { type: 'integer', minimum: 1 },
 });
 
 const participantPath = {
   name: 'participantId',
   in: 'path',
   required: true,
-  description: 'UUID baris quiz_participants milik siswa yang bersangkutan',
-  schema: { type: 'string', format: 'uuid' },
+  description: 'ID integer baris quiz_participants milik siswa yang bersangkutan',
+  schema: { type: 'integer', minimum: 1 },
 };
 
 export const openApiSpec = {
   openapi: '3.0.3',
   info: {
     title: 'Exam Monitoring API',
-    version: '0.1.0',
+    version: '0.2.0',
     description: `Backend aplikasi web & mobile monitoring ujian sekolah (Next.js 15 App Router, Prisma, PostgreSQL 16).
 
 ## Jalur autentikasi
-1. **Cookie session (web)** — POST \`/api/auth/login\` menyetel cookie httpOnly; request non-GET wajib mengirim header \`x-csrf-token\` (nilai dari respons login).
+1. **Cookie session (web)** — POST \`/api/auth/login\` \`{ identifier, password }\` menyetel cookie httpOnly; request non-GET wajib mengirim header \`x-csrf-token\` (nilai dari respons login / cookie \`exam_csrf\`).
 2. **JWT Bearer (mobile/API)** — POST \`/api/auth/token\` → akses 30 menit, refresh 30 hari dengan rotasi + deteksi reuse.
+
+\`identifier\` menerima username ATAU email (username siswa = NIS, guru/admin = NIP).
 
 Di Swagger UI gunakan tombol **Authorize** dengan access token (skema \`bearerAuth\`). Catatan: request via UI ini tidak membawa CSRF header — jalur cookie untuk 'Try it out' terbatas pada GET; pakai curl untuk jalur web.
 
+## Konvensi skema (pasca-migrasi DBML)
+- **ID integer** di path/body/query/response. Pengecualian: \`answerId\` grading = string (BigInt). Id non-angka pada path → \`404 NOT_FOUND\`.
+- **Enum lowercase**: role \`admin|guru|siswa\`; quiz \`draft|scheduled|ongoing|completed|cancelled\`; peserta \`invited|joined|in_progress|submitted|timed_out|kicked|terminated|absent\`; soal \`multiple_choice|essay\`. Kode jenis pelanggaran tetap string UPPERCASE (data tabel \`violation_types\`).
+- Tidak ada join code — peserta dimaterialisasi saat publish; tanpa durasi individual — deadline = \`scheduledEndAt\` quiz.
+
 ## Tanda tangan request (HMAC)
-Endpoint pengerjaan ujian & lifecycle quiz dapat mewajibkan header \`x-signature\`, \`x-signature-timestamp\`, \`x-signature-nonce\` (+ opsional \`x-signature-key-id\`). Mode ditegakkan server via env \`SIGNATURE_ENFORCE\` (off|warn|jwt|all). Spec kanonik 'v1' & helper klien: lihat docs/API.md.
+Mekanisme \`x-signature\`, \`x-signature-timestamp\`, \`x-signature-nonce\` (+ opsional \`x-signature-key-id\`) tersedia via env \`SIGNATURE_ENFORCE\` (off|warn|jwt|all); pada implementasi saat ini belum ada route yang menegakkannya. Spec kanonik 'v1' & helper klien: lihat docs/API.md.
 
 ## Bentuk respons
 Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "success": false, "error": { "code", "message", "details"? } }\``,
   },
-  servers: [{ url: '/', description: 'Instance yang menyajikan halaman ini (dev: http://localhost:3000)' }],
+  servers: [{ url: '/', description: 'http://localhost:3000' }],
   tags: [
     { name: 'Auth', description: 'Login dua jalur, refresh rotasi, password' },
     { name: 'Dashboard', description: 'Ringkasan beranda sesuai role' },
-    { name: 'Users', description: 'Manajemen pengguna (admin) & daftar (guru)' },
-    { name: 'Master', description: 'Mata pelajaran & kelas' },
-    { name: 'Questions', description: 'Bank soal + import/template' },
+    { name: 'Users', description: 'Manajemen pengguna (admin)' },
+    { name: 'Master', description: 'Tahun ajaran & kelas' },
+    { name: 'Questions', description: 'Kelompok + bank soal, import/template' },
     { name: 'Quizzes', description: 'Pengelolaan quiz: CRUD, publish, lifecycle' },
     { name: 'Monitoring', description: 'Live monitoring guru (JSON + SSE)' },
-    { name: 'Results', description: 'Hasil, leaderboard, export' },
-    { name: 'Student', description: 'Sisi peserta: join, soal, jawaban, pelanggaran, submit, hasil' },
+    { name: 'Grading', description: 'Penilaian esai oleh guru' },
+    { name: 'Results', description: 'Hasil, statistik, export' },
+    { name: 'Student', description: 'Sisi peserta: join, start, soal, jawaban, pelanggaran, submit, hasil' },
     { name: 'Utility', description: 'Health check & docs' },
   ],
   components: {
@@ -140,33 +276,57 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           },
         },
       },
-      Role: { type: 'string', enum: ['ADMIN', 'TEACHER', 'STUDENT'] },
+      Role: { type: 'string', enum: ['admin', 'guru', 'siswa'] },
+      UserStatus: { type: 'string', enum: ['active', 'inactive'] },
+      AuthUser: {
+        type: 'object',
+        description: 'Ringkasan identitas pada respons login/token/refresh.',
+        properties: {
+          id: { type: 'integer' },
+          username: { type: 'string' },
+          name: { type: 'string' },
+          email: { type: 'string', nullable: true },
+          role: { $ref: '#/components/schemas/Role' },
+          avatarUrl: { type: 'string', nullable: true },
+          mustChangePassword: { type: 'boolean' },
+        },
+      },
+      QuizRingkas: {
+        type: 'object',
+        description: 'Kartu quiz ringkas (dashboard).',
+        properties: {
+          id: { type: 'integer' },
+          title: { type: 'string' },
+          status: { $ref: '#/components/schemas/QuizStatus' },
+          scheduledStartAt: { type: 'string', format: 'date-time' },
+          scheduledEndAt: { type: 'string', format: 'date-time' },
+          participantCount: { type: 'integer' },
+        },
+      },
       User: {
         type: 'object',
+        description: 'DTO pengguna — passwordHash tidak pernah keluar.',
         properties: {
-          id: { type: 'string', format: 'uuid' },
-          email: { type: 'string' },
-          fullName: { type: 'string' },
-          role: { $ref: '#/components/schemas/Role' },
-          nis: { type: 'string', nullable: true },
-          nip: { type: 'string', nullable: true },
+          id: { type: 'integer' },
+          username: { type: 'string' },
+          name: { type: 'string' },
+          email: { type: 'string', nullable: true },
           phone: { type: 'string', nullable: true },
           gender: { type: 'string', nullable: true, enum: ['L', 'P', null] },
           avatarUrl: { type: 'string', nullable: true },
-          isActive: { type: 'boolean' },
-          mustChangePw: { type: 'boolean' },
-          lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
+          status: { $ref: '#/components/schemas/UserStatus' },
           createdAt: { type: 'string', format: 'date-time' },
-          classrooms: { type: 'array', items: { $ref: '#/components/schemas/ClassroomBrief' } },
+          role: { $ref: '#/components/schemas/Role' },
+          nis: { type: 'string', nullable: true },
+          nip: { type: 'string', nullable: true },
+          classes: { type: 'array', items: { $ref: '#/components/schemas/ClassBrief' } },
         },
       },
-      ClassroomBrief: {
+      ClassBrief: {
         type: 'object',
         properties: {
-          id: { type: 'string', format: 'uuid' },
+          id: { type: 'integer' },
           name: { type: 'string' },
-          gradeLevel: { type: 'integer' },
-          academicYear: { type: 'string' },
         },
       },
       Tokens: {
@@ -179,117 +339,145 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           refreshExpiresAt: { type: 'string', format: 'date-time' },
         },
       },
-      Subject: {
+      AcademicYear: {
         type: 'object',
         properties: {
-          id: { type: 'string', format: 'uuid' },
-          code: { type: 'string' },
-          name: { type: 'string' },
+          id: { type: 'integer' },
+          name: { type: 'string', example: '2025/2026' },
           isActive: { type: 'boolean' },
-          _count: { type: 'object', properties: { questions: { type: 'integer' }, quizzes: { type: 'integer' } } },
+          classCount: { type: 'integer' },
         },
       },
-      Classroom: {
-        allOf: [
-          { $ref: '#/components/schemas/ClassroomBrief' },
-          {
-            type: 'object',
-            properties: {
-              isActive: { type: 'boolean' },
-              homeroomTeacher: { type: 'object', nullable: true, properties: { id: { type: 'string' }, fullName: { type: 'string' }, email: { type: 'string' } } },
-              _count: { type: 'object', properties: { enrollments: { type: 'integer' } } },
-            },
-          },
-        ],
+      Class: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          name: { type: 'string' },
+          status: { $ref: '#/components/schemas/UserStatus' },
+          academicYear: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
+          studentCount: { type: 'integer' },
+        },
       },
-      QuestionType: { type: 'string', enum: ['MULTIPLE_CHOICE', 'MULTIPLE_ANSWER', 'TRUE_FALSE', 'SHORT_ANSWER'] },
+      QuestionGroup: {
+        type: 'object',
+        properties: {
+          id: { type: 'integer' },
+          title: { type: 'string' },
+          description: { type: 'string', nullable: true },
+          status: { type: 'string', enum: ['active', 'archived'] },
+          createdAt: { type: 'string', format: 'date-time' },
+          creator: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
+          questionCount: { type: 'integer' },
+        },
+      },
+      QuestionType: { type: 'string', enum: ['multiple_choice', 'essay'] },
       QuestionListItem: {
         type: 'object',
         description: 'Ringkasan bank soal — TANPA opsi/kunci di list.',
         properties: {
-          id: { type: 'string', format: 'uuid' },
+          id: { type: 'integer' },
+          content: { type: 'string' },
           type: { $ref: '#/components/schemas/QuestionType' },
-          difficulty: { type: 'string', enum: ['EASY', 'MEDIUM', 'HARD'] },
-          gradeLevel: { type: 'integer', nullable: true },
-          text: { type: 'string' },
-          points: { type: 'integer' },
-          tags: { type: 'array', items: { type: 'string' } },
-          isActive: { type: 'boolean' },
-          subject: { $ref: '#/components/schemas/Subject' },
-          createdBy: { type: 'object', properties: { id: { type: 'string' }, fullName: { type: 'string' } } },
-          _count: { type: 'object', properties: { options: { type: 'integer' } } },
+          points: { type: 'number' },
+          createdAt: { type: 'string', format: 'date-time' },
+          group: { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' } } },
+          optionCount: { type: 'integer' },
         },
       },
-      QuizStatus: { type: 'string', enum: ['DRAFT', 'SCHEDULED', 'ONGOING', 'COMPLETED', 'CANCELLED'] },
-      ParticipantStatus: { type: 'string', enum: ['INVITED', 'JOINED', 'IN_PROGRESS', 'SUBMITTED', 'KICKED', 'DISQUALIFIED', 'ABANDONED'] },
+      QuestionOptionInput: {
+        type: 'object',
+        required: ['optionLabel', 'optionText'],
+        properties: {
+          optionLabel: { type: 'string', maxLength: 10, description: 'A/B/C/D/E — diupper-case server, wajib unik' },
+          optionText: { type: 'string' },
+          isCorrect: { type: 'boolean', default: false },
+        },
+      },
+      QuizStatus: { type: 'string', enum: ['draft', 'scheduled', 'ongoing', 'completed', 'cancelled'] },
+      ParticipantStatus: {
+        type: 'string',
+        enum: ['invited', 'joined', 'in_progress', 'submitted', 'timed_out', 'kicked', 'terminated', 'absent'],
+        description: 'Mesin status: invited →(join)→ joined →(start)→ in_progress → submitted|timed_out|kicked|terminated; absent ditetapkan server saat quiz berakhir tanpa pernah join.',
+      },
       ViolationCategoryGroup: {
         type: 'object',
         properties: {
           category: { type: 'string', enum: ['FOCUS', 'NAVIGATION', 'INPUT', 'CAMERA', 'OTHER'] },
           label: { type: 'string' },
           count: { type: 'integer' },
-          items: { type: 'array', items: { type: 'object', properties: { type: { type: 'string' }, label: { type: 'string' }, count: { type: 'integer' } } } },
+          items: { type: 'array', items: { type: 'object', properties: { typeCode: { type: 'string' }, label: { type: 'string' }, count: { type: 'integer' } } } },
+        },
+      },
+      QuizTarget: {
+        type: 'object',
+        description: 'Tepat satu dari classId / studentId (id tabel siswa).',
+        properties: {
+          classId: { type: 'integer', nullable: true },
+          studentId: { type: 'integer', nullable: true },
+        },
+      },
+      QuizQuestionPick: {
+        type: 'object',
+        required: ['sourceQuestionId'],
+        properties: {
+          sourceQuestionId: { type: 'integer', description: 'id tabel questions (bank soal)' },
+          points: { type: 'number', minimum: 0.25, maximum: 1000, description: 'Override bobot soal; kosong = pakai default bank' },
         },
       },
       CreateQuizBody: {
         type: 'object',
-        required: ['title', 'scheduledStartAt', 'scheduledEndAt', 'durationMinutes', 'classroomIds'],
+        required: ['title', 'scheduledStartAt', 'scheduledEndAt', 'targets', 'questions'],
         properties: {
           title: { type: 'string', minLength: 3, maxLength: 200 },
           description: { type: 'string', nullable: true, maxLength: 2000 },
-          subjectId: { type: 'string', format: 'uuid', nullable: true },
-          scheduledStartAt: { type: 'string', format: 'date-time' },
-          scheduledEndAt: { type: 'string', format: 'date-time' },
-          durationMinutes: { type: 'integer', minimum: 1, maximum: 600 },
-          maxViolations: { type: 'integer', minimum: 0, maximum: 100, default: 3, description: '0 = diskualifikasi otomatis dimatikan' },
-          autoKickOnMax: { type: 'boolean', default: true },
-          shuffleQuestions: { type: 'boolean', default: false },
-          shuffleOptions: { type: 'boolean', default: false },
-          showResult: { type: 'boolean', default: true },
+          scheduledStartAt: { type: 'string', format: 'date-time', description: 'ISO string atau epoch ms' },
+          scheduledEndAt: { type: 'string', format: 'date-time', description: 'Deadline pengerjaan — harus > scheduledStartAt' },
+          maxViolations: { type: 'integer', minimum: 0, maximum: 100, default: 3, description: '0 = auto-terminate dimatikan' },
+          randomizeQuestions: { type: 'boolean', default: false },
+          randomizeAnswers: { type: 'boolean', default: false },
           passingScore: { type: 'integer', minimum: 0, maximum: 100, default: 70 },
-          classroomIds: { type: 'array', items: { type: 'string', format: 'uuid' }, minItems: 1 },
-          questions: {
-            type: 'array',
-            default: [],
-            items: {
-              type: 'object',
-              required: ['questionId'],
-              properties: {
-                questionId: { type: 'string', format: 'uuid' },
-                points: { type: 'integer', minimum: 1, maximum: 100, description: 'Override bobot soal; kosong = pakai default' },
-              },
-            },
-          },
+          showResultToStudent: { type: 'boolean', default: true },
+          targets: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/QuizTarget' } },
+          questions: { type: 'array', minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/QuizQuestionPick' } },
         },
       },
       CreateQuestionBody: {
         type: 'object',
-        required: ['text', 'type'],
+        required: ['questionGroupId', 'type', 'content'],
         properties: {
-          subjectId: { type: 'string', format: 'uuid', nullable: true },
+          questionGroupId: { type: 'integer' },
           type: { $ref: '#/components/schemas/QuestionType' },
-          difficulty: { type: 'string', enum: ['EASY', 'MEDIUM', 'HARD'], default: 'MEDIUM' },
-          gradeLevel: { type: 'integer', minimum: 1, maximum: 12, nullable: true },
-          text: { type: 'string', minLength: 3, maxLength: 5000 },
-          imageUrl: { type: 'string', maxLength: 500, nullable: true },
-          points: { type: 'integer', minimum: 1, maximum: 100, default: 1 },
+          content: { type: 'string', minLength: 3 },
+          points: { type: 'number', minimum: 0.25, maximum: 1000, default: 1 },
           explanation: { type: 'string', maxLength: 5000, nullable: true },
-          answerKey: { type: 'string', maxLength: 2000, nullable: true, description: 'SHORT_ANSWER: varian jawaban dipisah |' },
-          tags: { type: 'array', items: { type: 'string' } },
+          imageUrl: { type: 'string', maxLength: 500, nullable: true },
           options: {
             type: 'array',
-            maxItems: 6,
-            items: {
-              type: 'object',
-              required: ['label', 'text'],
-              properties: {
-                label: { type: 'string', pattern: '^[A-Ea-e]$' },
-                text: { type: 'string', maxLength: 2000 },
-                imageUrl: { type: 'string', nullable: true },
-                isCorrect: { type: 'boolean' },
-              },
-            },
+            maxItems: 10,
+            description: 'multiple_choice: ≥2 opsi, label unik, tepat satu isCorrect; essay: tanpa opsi',
+            items: { $ref: '#/components/schemas/QuestionOptionInput' },
           },
+        },
+      },
+      StudentAnswerItem: {
+        type: 'object',
+        required: ['quizQuestionId'],
+        properties: {
+          quizQuestionId: { type: 'integer', description: 'id snapshot quiz_questions dari payload GET questions' },
+          selectedOptionId: { type: 'integer', nullable: true, description: 'Jawaban multiple_choice' },
+          answerText: { type: 'string', maxLength: 20000, nullable: true, description: 'Jawaban essay' },
+        },
+      },
+      ViolationEventItem: {
+        type: 'object',
+        required: ['typeCode'],
+        properties: {
+          typeCode: { type: 'string', maxLength: 50, description: "Kode dari tabel violation_types, mis. TAB_SWITCH, APP_BACKGROUND" },
+          clientEventId: { type: 'string', maxLength: 100, description: 'Idempotensi per peserta — duplikat diabaikan (recorded tidak bertambah)' },
+          occurredAt: { type: 'string', format: 'date-time', description: 'Jam klien; dipangkas ke jendela sesi, di luar itu pakai jam server' },
+          durationMs: { type: 'integer', minimum: 0, maximum: 86400000, description: 'Dilipat ke metadata oleh server' },
+          screenshotUrl: { type: 'string', format: 'uri', maxLength: 500, description: 'Dilipat ke metadata oleh server' },
+          metadata: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] }, description: 'Maksimal 20 kunci / 2 KB' },
         },
       },
     },
@@ -313,6 +501,13 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
               latencyMs: { type: 'integer' },
               timestamp: { type: 'string', format: 'date-time' },
             },
+          }, {
+            status: 'healthy',
+            database: 'up',
+            cache: 'memory',
+            cacheConfigured: false,
+            latencyMs: 18,
+            timestamp: X.now,
           }),
         },
       },
@@ -323,18 +518,23 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Login jalur web (cookie session + CSRF)',
         security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['email', 'password'], properties: { email: { type: 'string', format: 'email' }, password: { type: 'string' } } }, example: { email: 'admin@smpn5.sch.id', password: 'Admin#12345' } } } },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier', 'password'], properties: { identifier: { type: 'string', maxLength: 255, description: 'Username ATAU email' }, password: { type: 'string' } } }, example: { identifier: 'admin', password: 'Admin#12345' } } } },
         responses: {
-          200: okData('Session dibuat; cookie exam_session diset. Simpan csrfToken untuk request non-GET.', {
+          200: okData('Session dibuat; cookie exam_session + exam_csrf diset. Kirim csrfToken balik lewat header x-csrf-token pada request non-GET.', {
             type: 'object',
             properties: {
-              user: { $ref: '#/components/schemas/User' },
-              session: { type: 'object', properties: { expiresAt: { type: 'string', format: 'date-time' }, csrfToken: { type: 'string' } } },
+              user: { $ref: '#/components/schemas/AuthUser' },
+              csrfToken: { type: 'string' },
+              expiresAt: { type: 'string', format: 'date-time' },
             },
+          }, {
+            user: xAuthUser(),
+            csrfToken: '3f9c2a7e8b1d4f60a5c7e9d1b3f5a7c9',
+            expiresAt: X.end,
           }),
           401: error('UNAUTHORIZED'),
           403: error('FORBIDDEN', 'akun dinonaktifkan'),
-          429: error('RATE_LIMITED', '20/IP & 8/akun per 5 menit'),
+          429: error('RATE_LIMITED', '20/IP & 8/identifier per 5 menit'),
         },
       },
     },
@@ -343,11 +543,14 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Login jalur mobile/API (access + refresh token)',
         security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['email', 'password'], properties: { email: { type: 'string' }, password: { type: 'string' }, deviceId: { type: 'string', maxLength: 128 } } }, example: { email: 'siswa20251000@smpn5.sch.id', password: 'Siswa#12345', deviceId: 'android-123' } } } },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier', 'password'], properties: { identifier: { type: 'string', description: 'Username ATAU email' }, password: { type: 'string' }, deviceId: { type: 'string', maxLength: 255 } } }, example: { identifier: '20251010', password: 'Siswa#12345', deviceId: 'android-123' } } } },
         responses: {
           200: okData('Pakai accessToken sebagai Authorization: Bearer; tukar refreshToken di /api/auth/refresh.', {
             type: 'object',
-            properties: { user: { $ref: '#/components/schemas/User' }, tokens: { $ref: '#/components/schemas/Tokens' } },
+            properties: { user: { $ref: '#/components/schemas/AuthUser' }, tokens: { $ref: '#/components/schemas/Tokens' } },
+          }, {
+            user: xAuthUser({ id: X.userId, username: '20251010', name: 'Andi Pratama', email: 'siswa20251010@smpn5.sch.id', role: 'siswa', mustChangePassword: true }),
+            tokens: xTokens(),
           }),
           401: error('UNAUTHORIZED'),
           403: error('FORBIDDEN', 'akun dinonaktifkan'),
@@ -362,7 +565,9 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         security: [],
         requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['refreshToken'], properties: { refreshToken: { type: 'string' } } } } } },
         responses: {
-          200: okData('Pasangan token baru; token lama otomatis dicabut.', { type: 'object', properties: { tokens: { $ref: '#/components/schemas/Tokens' } } }),
+          200: okData('Pasangan token baru; baris auth_sessions lama dicabut & ditandai replaced_by_id.', { type: 'object', properties: { tokens: { $ref: '#/components/schemas/Tokens' } } }, {
+            tokens: xTokens(),
+          }),
           401: error('UNAUTHORIZED', 'token tidak valid / reuse terdeteksi'),
           403: error('FORBIDDEN'),
           429: error('RATE_LIMITED', '30/IP & 20/user per 5 menit'),
@@ -374,14 +579,41 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Keluar — cabut session (web) dan/atau refresh token (mobile)',
         requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { refreshToken: { type: 'string' }, allDevices: { type: 'boolean', default: false } } } } } },
-        responses: { 200: okData('Berhasil keluar', { type: 'object', properties: { message: { type: 'string' } } }) },
+        responses: { 200: okData('Berhasil keluar', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Berhasil keluar' }) },
       },
     },
     '/api/auth/me': {
       get: {
         tags: ['Auth'],
         summary: 'Profil pengguna aktif (kedua jalur)',
-        responses: { 200: okData('Profil + kelas + strategi auth', { allOf: [{ $ref: '#/components/schemas/User' }, { type: 'object', properties: { mustChangePassword: { type: 'boolean' }, authStrategy: { type: 'string', enum: ['jwt', 'session'] } } }] }), 401: error('UNAUTHORIZED') },
+        responses: { 200: okData('Profil + nis/nip + kelas siswa + strategi auth', {
+          type: 'object',
+          properties: {
+            id: { type: 'integer' },
+            username: { type: 'string' },
+            name: { type: 'string' },
+            email: { type: 'string', nullable: true },
+            phone: { type: 'string', nullable: true },
+            gender: { type: 'string', nullable: true },
+            avatarUrl: { type: 'string', nullable: true },
+            status: { $ref: '#/components/schemas/UserStatus' },
+            createdAt: { type: 'string', format: 'date-time' },
+            lastLoginAt: { type: 'string', format: 'date-time', nullable: true },
+            role: { $ref: '#/components/schemas/Role' },
+            mustChangePassword: { type: 'boolean' },
+            nis: { type: 'string', nullable: true },
+            nip: { type: 'string', nullable: true },
+            classes: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' }, status: { $ref: '#/components/schemas/UserStatus' } } } },
+            authStrategy: { type: 'string', enum: ['jwt', 'session'] },
+          },
+        }, {
+          id: X.userId, username: '20251010', name: 'Andi Pratama',
+          email: 'siswa20251010@smpn5.sch.id', phone: null, gender: 'L', avatarUrl: null,
+          status: 'active', createdAt: X.created, lastLoginAt: X.now,
+          role: 'siswa', mustChangePassword: true, nis: '20251010', nip: null,
+          classes: [{ id: X.kelas7A, name: '7A', status: 'active' }],
+          authStrategy: 'jwt',
+        }), 401: error('UNAUTHORIZED') },
       },
     },
     '/api/auth/forgot-password': {
@@ -389,8 +621,8 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Minta tautan reset (respons selalu generik — anti enumerasi)',
         security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['email'], properties: { email: { type: 'string' } } } } } },
-        responses: { 200: okData('Pesan generik', { type: 'object', properties: { message: { type: 'string' } } }), 429: error('RATE_LIMITED', '10/IP & 3/email per 15 menit') },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier'], properties: { identifier: { type: 'string', description: 'Username ATAU email' } } } } } },
+        responses: { 200: okData('Pesan generik', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Jika akun terdaftar, tautan reset password telah dikirim' }), 429: error('RATE_LIMITED', '10/IP & 3/identifier per 15 menit') },
       },
     },
     '/api/auth/reset-password': {
@@ -398,8 +630,8 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Pakai token reset — cabut semua session & refresh token user',
         security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['token', 'password'], properties: { token: { type: 'string' }, password: { type: 'string', minLength: 8, maxLength: 72, description: 'wajib memuat huruf + angka' } } } } } },
-        responses: { 200: okData('Password diperbarui', { type: 'object', properties: { message: { type: 'string' } } }), 422: error('UNPROCESSABLE', 'token tidak valid/kedaluwarsa/terpakai'), 429: error('RATE_LIMITED') },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['token', 'newPassword'], properties: { token: { type: 'string' }, newPassword: { type: 'string', minLength: 8, maxLength: 72, description: 'wajib memuat huruf + angka' } } } } } },
+        responses: { 200: okData('Password diperbarui', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Password berhasil diperbarui. Silakan login kembali' }), 422: error('UNPROCESSABLE', 'token tidak valid/kedaluwarsa/terpakai'), 429: error('RATE_LIMITED') },
       },
     },
     '/api/auth/change-password': {
@@ -407,16 +639,35 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Ganti password sendiri (session lain & refresh token dicabut)',
         requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['currentPassword', 'newPassword'], properties: { currentPassword: { type: 'string' }, newPassword: { type: 'string', minLength: 8 } } } } } },
-        responses: { 200: okData('Berhasil', { type: 'object', properties: { message: { type: 'string' } } }), 422: error('UNPROCESSABLE', 'password lama salah / sama dengan lama') },
+        responses: { 200: okData('Berhasil', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Password berhasil diubah' }), 422: error('UNPROCESSABLE', 'password lama salah / sama dengan lama') },
       },
     },
 
     '/api/dashboard/overview': {
       get: {
         tags: ['Dashboard'],
-        summary: 'Beranda: welcome + statistik + kartu quiz (bentuk ikut role)',
+        summary: 'Beranda: kartu ringkasan + quiz ongoing/upcoming (bentuk ikut role)',
         responses: {
-          200: okData('ADMIN: agregat sekolah · TEACHER: hanya data milik sendiri · STUDENT: hanya partisipasi sendiri', { type: 'object', properties: { welcome: { type: 'object' }, stats: { type: 'object' } } }),
+          200: okData('admin: agregat sekolah · guru: hanya milik sendiri · siswa: partisipasi sendiri', {
+            type: 'object',
+            properties: {
+              role: { $ref: '#/components/schemas/Role' },
+              cards: { type: 'array', items: { type: 'object', properties: { key: { type: 'string' }, label: { type: 'string' }, value: { type: 'number', description: 'Integer kecuali kartu rata-rata nilai siswa' } } } },
+              ongoing: { type: 'array', items: { $ref: '#/components/schemas/QuizRingkas' } },
+              upcoming: { type: 'array', items: { $ref: '#/components/schemas/QuizRingkas' }, description: 'Kosong untuk role siswa' },
+            },
+          }, {
+            role: 'admin',
+            cards: [
+              { key: 'students', label: 'Siswa aktif', value: 320 },
+              { key: 'teachers', label: 'Guru aktif', value: 14 },
+              { key: 'classes', label: 'Kelas aktif', value: 12 },
+              { key: 'questions', label: 'Bank soal', value: 240 },
+              { key: 'ongoing', label: 'Ujian berlangsung', value: 1 },
+            ],
+            ongoing: [{ id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'ongoing', scheduledStartAt: X.start, scheduledEndAt: X.end, participantCount: 30 }],
+            upcoming: [],
+          }),
           401: error('UNAUTHORIZED'),
         },
       },
@@ -425,39 +676,45 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     '/api/users': {
       get: {
         tags: ['Users'],
-        summary: 'Daftar pengguna (GURU/ADMIN)',
-        parameters: [...paginationParams, { name: 'role', in: 'query', schema: { $ref: '#/components/schemas/Role' } }, { name: 'classroomId', in: 'query', schema: { type: 'string', format: 'uuid' } }, { name: 'isActive', in: 'query', schema: { type: 'string', enum: ['true', 'false'] } }],
-        responses: { 200: paginated('Daftar terpilah', { $ref: '#/components/schemas/User' }) },
+        summary: 'Daftar pengguna (ADMIN)',
+        parameters: [...paginationParams, { name: 'role', in: 'query', schema: { $ref: '#/components/schemas/Role' } }, { name: 'classId', in: 'query', schema: { type: 'integer' } }, { name: 'status', in: 'query', schema: { $ref: '#/components/schemas/UserStatus' } }],
+        responses: { 200: paginated('Daftar terpilah', { $ref: '#/components/schemas/User' }, [
+          xUser(),
+          xTeacher(),
+        ], { page: 1, perPage: 20, total: 33, totalPages: 2 }) },
       },
       post: {
         tags: ['Users'],
-        summary: 'Buat pengguna (ADMIN) — field wajib mengikuti role (discriminated union)',
-        requestBody: { required: true, content: { 'application/json': { schema: { oneOf: [
-          { type: 'object', required: ['role', 'fullName', 'email', 'nis'], properties: { role: { type: 'string', enum: ['STUDENT'] }, fullName: { type: 'string' }, email: { type: 'string' }, nis: { type: 'string', minLength: 3, maxLength: 30 }, classroomId: { type: 'string', format: 'uuid' }, password: { type: 'string' } }, title: 'Siswa' },
-          { type: 'object', required: ['role', 'fullName', 'email', 'nip'], properties: { role: { type: 'string', enum: ['TEACHER', 'ADMIN'] }, fullName: { type: 'string' }, email: { type: 'string' }, nip: { type: 'string', minLength: 3, maxLength: 30 }, password: { type: 'string' } }, title: 'Guru/Admin' },
-        ] }, example: { role: 'STUDENT', fullName: 'Andi Pratama', email: 'andi@smpn5.sch.id', nis: '20251234' } } } },
-        responses: { 201: created('Terkirim; tanpa password => default = NIS/NIP + wajib ganti', { $ref: '#/components/schemas/User' }), 409: error('CONFLICT', 'email/NIS/NIP sudah terpakai') },
+        summary: 'Buat pengguna (ADMIN) — siswa wajib nis (+classId opsional), guru/admin wajib nip; username default = nis/nip; password wajib',
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['role', 'name', 'password'], properties: { role: { $ref: '#/components/schemas/Role' }, name: { type: 'string', minLength: 3, maxLength: 150 }, username: { type: 'string', minLength: 3, maxLength: 100 }, email: { type: 'string', format: 'email' }, password: { type: 'string', minLength: 8, maxLength: 72 }, nis: { type: 'string', minLength: 3, maxLength: 50 }, nip: { type: 'string', minLength: 3, maxLength: 50 }, classId: { type: 'integer', description: 'Hanya untuk role siswa' }, phone: { type: 'string', nullable: true }, gender: { type: 'string', enum: ['L', 'P'], nullable: true }, avatarUrl: { type: 'string', nullable: true } } }, example: { role: 'siswa', name: 'Andi Pratama', nis: '20251234', password: 'Siswa#12345', classId: 3 } } } },
+        responses: { 201: created('Terkirim', { $ref: '#/components/schemas/User' }, xUser({ nis: '20251234', username: '20251234', classes: [{ id: X.kelas7A, name: '7A' }] })), 409: error('CONFLICT', 'username/email/nis/nip sudah terpakai'), 422: error('VALIDATION_ERROR', 'nis/nip tidak sesuai role; classId bukan untuk siswa') },
       },
     },
     '/api/users/{id}': {
-      get: { tags: ['Users'], summary: 'Detail pengguna (GURU/ADMIN)', parameters: [idPath()], responses: { 200: okData('Detail + summary', { $ref: '#/components/schemas/User' }), 404: error('NOT_FOUND') } },
+      get: { tags: ['Users'], summary: 'Detail pengguna (ADMIN) — + mustChangePw, lastLoginAt, deactivatedAt', parameters: [idPath()], responses: { 200: okData('Detail', { $ref: '#/components/schemas/User' }, xUser()), 404: error('NOT_FOUND') } },
       patch: {
         tags: ['Users'],
-        summary: 'Ubah pengguna (ADMIN) — ganti password/nonaktif ⇒ cabut akses; nis hanya untuk STUDENT, nip tidak untuk STUDENT',
+        summary: 'Ubah pengguna (ADMIN) — status inactive ⇒ cabut semua akses; classId = re-enroll; tidak bisa menonaktifkan diri sendiri',
         parameters: [idPath()],
-        requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { email: { type: 'string' }, fullName: { type: 'string' }, phone: { type: 'string', nullable: true }, gender: { type: 'string', enum: ['L', 'P'], nullable: true }, avatarUrl: { type: 'string', nullable: true }, nis: { type: 'string', nullable: true }, nip: { type: 'string', nullable: true }, classroomId: { type: 'string', format: 'uuid', nullable: true }, isActive: { type: 'boolean' }, password: { type: 'string', minLength: 8 } } } } } },
-        responses: { 200: okData('Tersimpan', { $ref: '#/components/schemas/User' }), 403: error('FORBIDDEN'), 422: error('VALIDATION_ERROR', 'nis/nip tidak sesuai role'), 409: error('CONFLICT') },
+        requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { name: { type: 'string' }, username: { type: 'string' }, email: { type: 'string', nullable: true }, phone: { type: 'string', nullable: true }, gender: { type: 'string', enum: ['L', 'P'], nullable: true }, avatarUrl: { type: 'string', nullable: true }, nis: { type: 'string', nullable: true }, nip: { type: 'string', nullable: true }, classId: { type: 'integer', nullable: true }, status: { $ref: '#/components/schemas/UserStatus' }, password: { type: 'string', minLength: 8 } } } } } },
+        responses: { 200: okData('Tersimpan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Pengguna diperbarui' }), 403: error('FORBIDDEN'), 404: error('NOT_FOUND'), 422: error('VALIDATION_ERROR', 'tidak dapat menonaktifkan akun sendiri') },
       },
-      delete: { tags: ['Users'], summary: 'Nonaktifkan pengguna (ADMIN) — soft delete + cabut semua session/refresh token', parameters: [idPath()], responses: { 200: okData('Dinonaktifkan', { type: 'object' }), 403: error('FORBIDDEN', 'tidak dapat menonaktifkan diri sendiri') } },
+      delete: { tags: ['Users'], summary: 'Nonaktifkan pengguna (ADMIN) — soft delete + cabut semua akses → 204; `?hard=true` hapus baris hanya bila tanpa riwayat ujian (409 bila ada)', parameters: [idPath()], responses: { 204: { description: 'Selesai' }, 409: error('CONFLICT', 'punya riwayat — gunakan soft delete'), 422: error('UNPROCESSABLE', 'tidak dapat menghapus diri sendiri') } },
     },
     '/api/users/import': {
       post: {
         tags: ['Users'],
-        summary: 'Import massal (ADMIN, multipart) — file ≤5MB & ≤5.000 baris; defaultPassword lewat FIELD body, bukan URL',
+        summary: 'Import massal (ADMIN, multipart) — file ≤5MB & ≤5.000 baris; defaultPassword lewat FIELD body (wajib), bukan URL',
         parameters: [{ name: 'role', in: 'query', required: true, schema: { $ref: '#/components/schemas/Role' } }, { name: 'upsert', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }],
-        requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary', description: 'CSV/XLSX — kolom: nama, email, nis|nip, [password], [jenis_kelamin], [telepon], [kelas]' }, defaultPassword: { type: 'string', description: 'opsional; divalidasi kebijakan password' } } } } } },
+        requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file', 'defaultPassword'], properties: { file: { type: 'string', format: 'binary', description: 'CSV/XLSX — kolom wajib: nis|nip + nama; opsional: email, jenis_kelamin, kelas' }, defaultPassword: { type: 'string', description: 'divalidasi kebijakan password' } } } } } },
         responses: {
-          200: okData('Rincian per baris; kolom password pada baris gagal diraedaksi', { type: 'object', properties: { totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', maxItems: 201, items: { type: 'object', properties: { row: { type: 'integer' }, message: { type: 'string' }, data: { type: 'object', additionalProperties: true } } } }, importJobId: { type: 'string' } } }),
+          200: okData('Rincian per baris; kolom sensitif pada baris gagal diraedaksi; errors ≤200 entri', { type: 'object', properties: { jobId: { type: 'integer' }, totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', maxItems: 200, items: { type: 'object', properties: { row: { type: 'integer' }, message: { type: 'string' }, data: { type: 'object', additionalProperties: true } } } } } }, {
+            jobId: 7,
+            totalRows: 35,
+            successRows: 34,
+            failedRows: 1,
+            errors: [{ row: 12, message: 'Kelas "9Z" tidak ditemukan pada tahun ajaran aktif', data: { nama: 'Citra Lestari', nis: '20251002' } }],
+          }),
         },
       },
     },
@@ -465,47 +722,87 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
       get: { tags: ['Users'], summary: 'Unduh template import (ADMIN)', parameters: [{ name: 'role', in: 'query', schema: { $ref: '#/components/schemas/Role' } }, { name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv'], default: 'xlsx' } }], responses: { 200: { description: 'Berkas biner (Content-Disposition: attachment)' } } },
     },
 
-    '/api/subjects': {
-      get: { tags: ['Master'], summary: 'Daftar mata pelajaran (GURU/ADMIN)', parameters: paginationParams, responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/Subject' }) } },
-      post: { tags: ['Master'], summary: 'Tambah mapel (ADMIN)', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['code', 'name'], properties: { code: { type: 'string', maxLength: 20 }, name: { type: 'string', maxLength: 100 } } } } } }, responses: { 201: created('Terkirim', { $ref: '#/components/schemas/Subject' }), 409: error('CONFLICT', 'kode duplikat') } },
+    '/api/academic-years': {
+      get: { tags: ['Master'], summary: 'Daftar tahun ajaran + jumlah kelas (ADMIN)', responses: { 200: okData('Daftar', { type: 'array', items: { $ref: '#/components/schemas/AcademicYear' } }, [{ id: X.tahunAjaranId, name: '2025/2026', isActive: true, classCount: 12 }]) } },
+      post: { tags: ['Master'], summary: 'Buat tahun ajaran (ADMIN) — lahir nonaktif; name wajib format YYYY/YYYY', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name'], properties: { name: { type: 'string', example: '2026/2027' } } } } } }, responses: { 201: created('Terkirim', { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' }, isActive: { type: 'boolean' } } }, { id: 2, name: '2026/2027', isActive: false }), 409: error('CONFLICT', 'name duplikat') } },
     },
-    '/api/subjects/{id}': {
-      get: { tags: ['Master'], summary: 'Detail mapel (GURU/ADMIN)', parameters: [idPath('UUID mapel')], responses: { 200: okData('Detail', { $ref: '#/components/schemas/Subject' }), 404: error('NOT_FOUND') } },
-      patch: { tags: ['Master'], summary: 'Ubah mapel (ADMIN)', parameters: [idPath()], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { code: { type: 'string' }, name: { type: 'string' }, isActive: { type: 'boolean' } } } } } }, responses: { 200: okData('Tersimpan', { $ref: '#/components/schemas/Subject' }) } },
-      delete: { tags: ['Master'], summary: 'Nonaktifkan mapel (ADMIN; soft delete)', parameters: [idPath()], responses: { 200: okData('Dinonaktifkan', { type: 'object' }) } },
+    '/api/academic-years/{id}/activate': {
+      patch: { tags: ['Master'], summary: 'Aktifkan satu tahun ajaran — yang lain otomatis nonaktif (invariant partial unique index) (ADMIN)', parameters: [idPath('ID tahun ajaran')], responses: { 200: okData('Berhasil', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Tahun ajaran diaktifkan' }) } },
     },
 
-    '/api/classrooms': {
-      get: { tags: ['Master'], summary: 'Daftar kelas (GURU/ADMIN) + jumlah siswa + wali', parameters: paginationParams, responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/Classroom' }) } },
-      post: { tags: ['Master'], summary: 'Tambah kelas (ADMIN) — homeroomId wajib role TEACHER', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['name', 'gradeLevel', 'academicYear'], properties: { name: { type: 'string', maxLength: 50 }, gradeLevel: { type: 'integer', minimum: 1, maximum: 12 }, academicYear: { type: 'string', example: '2025/2026' }, homeroomId: { type: 'string', format: 'uuid', nullable: true } } } } } }, responses: { 201: created('Terkirim', { $ref: '#/components/schemas/Classroom' }), 409: error('CONFLICT', 'name+tahun ajaran duplikat'), 422: error('UNPROCESSABLE', 'wali bukan guru') } },
+    '/api/classes': {
+      get: { tags: ['Master'], summary: 'Daftar kelas (ADMIN) + tahun ajaran + jumlah siswa', parameters: [...paginationParams, { name: 'academicYearId', in: 'query', schema: { type: 'integer' } }, { name: 'status', in: 'query', schema: { $ref: '#/components/schemas/UserStatus' } }], responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/Class' }, [
+        xClass(),
+        xClass({ id: 3, name: '7B' }),
+      ], { page: 1, perPage: 20, total: 3, totalPages: 1 }) } },
+      post: { tags: ['Master'], summary: 'Buat satu kelas { name, academicYearId } atau batch { classes: [...] } ≤200 (ADMIN)', requestBody: { required: true, content: { 'application/json': { schema: { oneOf: [ { type: 'object', required: ['name', 'academicYearId'], properties: { name: { type: 'string', maxLength: 100 }, academicYearId: { type: 'integer' } }, title: 'Satu kelas' }, { type: 'object', required: ['classes'], properties: { classes: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', required: ['name', 'academicYearId'], properties: { name: { type: 'string' }, academicYearId: { type: 'integer' } } } } }, title: 'Batch' } ] }, example: { name: '8A', academicYearId: 1 } } } }, responses: { 201: created('Terkirim', { type: 'object' }, { id: 4, name: '8A', academicYear: { id: X.tahunAjaranId, name: '2025/2026' } }), 409: error('CONFLICT', 'name duplikat dalam tahun ajaran yang sama') } },
     },
-    '/api/classrooms/{id}': {
-      get: { tags: ['Master'], summary: 'Detail kelas (GURU/ADMIN)', parameters: [idPath('UUID kelas')], responses: { 200: okData('Detail + daftar siswa', { $ref: '#/components/schemas/Classroom' }) } },
-      patch: { tags: ['Master'], summary: 'Ubah kelas (ADMIN)', parameters: [idPath()], responses: { 200: okData('Tersimpan', { $ref: '#/components/schemas/Classroom' }) } },
-      delete: { tags: ['Master'], summary: 'Nonaktifkan kelas (ADMIN) — ditolak bila masih target quiz SCHEDULED/ONGOING', parameters: [idPath()], responses: { 200: okData('Dinonaktifkan', { type: 'object' }), 409: error('CONFLICT') } },
+    '/api/classes/{id}': {
+      get: { tags: ['Master'], summary: 'Detail kelas + studentCount (ADMIN)', parameters: [idPath('ID kelas')], responses: { 200: okData('Detail', { $ref: '#/components/schemas/Class' }, xClass()) } },
+      patch: { tags: ['Master'], summary: 'Ubah { name?, status? } (ADMIN) — tidak ada DELETE, nonaktifkan via status', parameters: [idPath()], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { name: { type: 'string' }, status: { $ref: '#/components/schemas/UserStatus' } } } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }, { id: X.kelas7A, name: '7A Reguler', status: 'active' }) } },
     },
-    '/api/classrooms/{id}/students': {
-      get: { tags: ['Master'], summary: 'Daftar siswa kelas (GURU/ADMIN)', parameters: [idPath()], responses: { 200: okData('Daftar', { type: 'array', items: { $ref: '#/components/schemas/User' } }) } },
-      post: { tags: ['Master'], summary: 'Daftarkan siswa (ADMIN) — semua id wajib role STUDENT; idempoten', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['studentIds'], properties: { studentIds: { type: 'array', items: { type: 'string', format: 'uuid' } } } } } } }, responses: { 200: okData('Didaftarkan', { type: 'object' }), 422: error('UNPROCESSABLE', 'id bukan siswa') } },
-      delete: { tags: ['Master'], summary: 'Keluarkan siswa (ADMIN)', parameters: [idPath()], responses: { 200: okData('Dikeluarkan', { type: 'object' }) } },
+    '/api/classes/{id}/students': {
+      get: { tags: ['Master'], summary: 'Roster kelas (ADMIN)', parameters: [idPath()], responses: { 200: okData('Daftar', { type: 'array', items: { type: 'object', properties: { siswaId: { type: 'integer' }, userId: { type: 'integer' }, nis: { type: 'string' }, name: { type: 'string' }, username: { type: 'string' }, gender: { type: 'string', nullable: true } } } }, [{ siswaId: X.siswaId, userId: X.userId, nis: '20251010', name: 'Andi Pratama', username: '20251010', gender: 'L' }]) } },
+      post: { tags: ['Master'], summary: 'Daftarkan siswa (ADMIN) — studentIds = id tabel siswa; replaceExisting (default true) memindah dari kelas lain di tahun ajaran sama', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['studentIds'], properties: { studentIds: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'integer' } }, replaceExisting: { type: 'boolean', default: true } } } } } }, responses: { 200: okData('Roster terbaru', { type: 'array', items: { type: 'object' } }, [{ siswaId: X.siswaId, userId: X.userId, nis: '20251010', name: 'Andi Pratama', username: '20251010', gender: 'L' }]), 422: error('UNPROCESSABLE', 'sebagian id siswa tidak ditemukan') } },
+      delete: { tags: ['Master'], summary: 'Keluarkan siswa (ADMIN) — query studentId', parameters: [idPath(), { name: 'studentId', in: 'query', required: true, schema: { type: 'integer' } }], responses: { 200: okData('Dikeluarkan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Siswa dikeluarkan dari kelas' }) } },
+    },
+
+    '/api/question-groups': {
+      get: { tags: ['Questions'], summary: 'Daftar kelompok bank soal (GURU/ADMIN)', parameters: [...paginationParams, { name: 'status', in: 'query', schema: { type: 'string', enum: ['active', 'archived'] } }], responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionGroup' }, [{ id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active', createdAt: X.created, creator: { id: X.guruId, name: 'Budi Santoso' }, questionCount: 15 }], { page: 1, perPage: 20, total: 2, totalPages: 1 }) } },
+      post: { tags: ['Questions'], summary: 'Buat kelompok soal (GURU/ADMIN)', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['title'], properties: { title: { type: 'string', minLength: 3, maxLength: 200 }, description: { type: 'string', maxLength: 2000, nullable: true } } } } } }, responses: { 201: created('Terkirim', { type: 'object' }, { id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active' }) } },
+    },
+    '/api/question-groups/{id}': {
+      get: { tags: ['Questions'], summary: 'Detail kelompok soal (GURU/ADMIN)', parameters: [idPath('ID kelompok')], responses: { 200: okData('Detail', { $ref: '#/components/schemas/QuestionGroup' }, { id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active', createdAt: X.created, creator: { id: X.guruId, name: 'Budi Santoso' }, questionCount: 15 }), 404: error('NOT_FOUND') } },
+      patch: { tags: ['Questions'], summary: 'Ubah judul/deskripsi/status (pemilik/ADMIN)', parameters: [idPath()], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { title: { type: 'string' }, description: { type: 'string', nullable: true }, status: { type: 'string', enum: ['active', 'archived'] } } } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }, { id: X.groupId, title: 'Matematika Bab 1', description: null, status: 'archived' }) } },
+      delete: { tags: ['Questions'], summary: 'Hapus kelompok KOSONG (pemilik/ADMIN) — 409 bila masih berisi soal (arsipkan via status)', parameters: [idPath()], responses: { 204: { description: 'Terhapus' }, 409: error('CONFLICT', 'kelompok masih berisi soal') } },
     },
 
     '/api/questions': {
       get: {
         tags: ['Questions'],
         summary: 'Daftar bank soal (GURU/ADMIN) — list tidak memuat opsi/kunci',
-        parameters: [...paginationParams, { name: 'subjectId', in: 'query', schema: { type: 'string', format: 'uuid' } }, { name: 'type', in: 'query', schema: { $ref: '#/components/schemas/QuestionType' } }, { name: 'difficulty', in: 'query', schema: { type: 'string', enum: ['EASY', 'MEDIUM', 'HARD'] } }],
-        responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionListItem' }) },
+        parameters: [...paginationParams, { name: 'groupId', in: 'query', schema: { type: 'integer' } }, { name: 'type', in: 'query', schema: { $ref: '#/components/schemas/QuestionType' } }],
+        responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionListItem' }, [xQuestionBrief()], { page: 1, perPage: 20, total: 5, totalPages: 1 }) },
       },
-      post: { tags: ['Questions'], summary: 'Buat soal + opsi (GURU/ADMIN). Aturan: PG/TF tepat 1 benar; MULTIPLE_ANSWER ≥2; SHORT_ANSWER pakai answerKey, tanpa opsi', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' }, example: { subjectId: '…', type: 'MULTIPLE_CHOICE', difficulty: 'MEDIUM', gradeLevel: 7, text: 'Hasil dari 15 + 27 adalah …', points: 1, options: [{ label: 'A', text: '32', isCorrect: false }, { label: 'B', text: '42', isCorrect: true }] } } } }, responses: { 201: created('Terkirim (detail lengkap)', { type: 'object' }), 422: error('VALIDATION_ERROR') } },
+      post: { tags: ['Questions'], summary: 'Buat soal + opsi (GURU/ADMIN). Aturan: multiple_choice ≥2 opsi, label unik, tepat satu benar; essay tanpa opsi', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' }, example: { questionGroupId: X.groupId, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah …', points: 1, options: [{ optionLabel: 'A', optionText: '32', isCorrect: false }, { optionLabel: 'B', optionText: '42', isCorrect: true }] } } } }, responses: { 201: created('Terkirim (detail termasuk kunci)', { type: 'object' }, {
+          id: X.soalId,
+          type: 'multiple_choice',
+          content: 'Hasil dari 15 + 27 adalah ...',
+          points: 1,
+          explanation: '15 + 27 = 42',
+          options: [
+            { id: X.opsiA, optionLabel: 'A', optionText: '32', isCorrect: false },
+            { id: X.opsiB, optionLabel: 'B', optionText: '42', isCorrect: true },
+          ],
+        }), 422: error('VALIDATION_ERROR') } },
     },
     '/api/questions/{id}': {
-      get: { tags: ['Questions'], summary: 'Detail soal termasuk kunci (GURU/ADMIN — siswa tidak bisa mencapai)', parameters: [idPath('UUID soal')], responses: { 200: okData('Detail', { type: 'object' }), 403: error('FORBIDDEN') } },
-      put: { tags: ['Questions'], summary: 'Ganti soal (pemilik/ADMIN) — 409 bila dipakai quiz ONGOING; opsi di-replace', parameters: [idPath()], responses: { 200: okData('Tersimpan', { type: 'object' }), 409: error('CONFLICT') } },
-      delete: { tags: ['Questions'], summary: 'Nonaktifkan/hapus soal (pemilik/ADMIN) — soft bila direferensi', parameters: [idPath()], responses: { 200: okData('Selesai', { type: 'object' }) } },
+      get: { tags: ['Questions'], summary: 'Detail soal termasuk kunci (GURU/ADMIN — siswa tidak bisa mencapai)', parameters: [idPath('ID soal')], responses: { 200: okData('Detail', { type: 'object' }, {
+        id: X.soalId,
+        type: 'multiple_choice',
+        content: 'Hasil dari 15 + 27 adalah ...',
+        points: 1,
+        explanation: '15 + 27 = 42',
+        imageUrl: null,
+        createdAt: X.created,
+        updatedAt: X.now,
+        group: { id: X.groupId, title: 'Matematika Bab 1 — Bilangan', status: 'active' },
+        options: [
+          { id: X.opsiA, optionLabel: 'A', optionText: '32', isCorrect: false },
+          { id: X.opsiB, optionLabel: 'B', optionText: '42', isCorrect: true },
+        ],
+      }), 404: error('NOT_FOUND') } },
+      put: { tags: ['Questions'], summary: 'Ganti penuh soal + opsi (GURU/ADMIN) — opsi di-replace; quiz terpublish tidak terpengaruh (snapshot)', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }, { id: X.soalId, content: 'Hasil dari 15 + 27 adalah ...', points: 2 }), 422: error('VALIDATION_ERROR') } },
+      delete: { tags: ['Questions'], summary: 'Hapus dari bank soal (GURU/ADMIN) → 204 — snapshot quiz tetap utuh', parameters: [idPath()], responses: { 204: { description: 'Terhapus' } } },
     },
     '/api/questions/import': {
-      post: { tags: ['Questions'], summary: 'Import soal (GURU/ADMIN, multipart) — kolom: mapel, type, difficulty, text, points, opsi_a..opsi_e, jawaban_benar, penjelasan, tags', requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } } } }, responses: { 200: okData('Outcome import (redaksi berlaku)', { type: 'object' }) } },
+      post: { tags: ['Questions'], summary: 'Import soal (GURU/ADMIN, multipart) — query wajib groupId; kolom: tipe, soal, opsi_a..opsi_e, kunci, pembahasan', parameters: [{ name: 'groupId', in: 'query', required: true, schema: { type: 'integer' } }], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } } } }, responses: { 200: okData('Outcome import (redaksi berlaku)', { type: 'object', properties: { jobId: { type: 'integer' }, totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', items: { type: 'object' } } } }, {
+          jobId: 8,
+          totalRows: 20,
+          successRows: 19,
+          failedRows: 1,
+          errors: [{ row: 8, message: 'Tipe soal tidak dikenal: X' }],
+        }) } },
     },
     '/api/questions/template': {
       get: { tags: ['Questions'], summary: 'Unduh template import soal (GURU/ADMIN)', parameters: [{ name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv'], default: 'xlsx' } }], responses: { 200: { description: 'Berkas biner' } } },
@@ -514,43 +811,79 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     '/api/quizzes': {
       get: {
         tags: ['Quizzes'],
-        summary: 'Daftar quiz — TEACHER dipaksakan scope miliknya sendiri (query createdById tidak bisa menimpa); ADMIN bebas',
-        parameters: [...paginationParams, { name: 'status', in: 'query', schema: { $ref: '#/components/schemas/QuizStatus' } }, { name: 'subjectId', in: 'query', schema: { type: 'string', format: 'uuid' } }, { name: 'classroomId', in: 'query', schema: { type: 'string', format: 'uuid' } }, { name: 'createdById', in: 'query', description: 'HANYA berlaku untuk ADMIN', schema: { type: 'string', format: 'uuid' } }, { name: 'from', in: 'query', schema: { type: 'string', format: 'date-time' } }, { name: 'to', in: 'query', schema: { type: 'string', format: 'date-time' } }],
-        responses: { 200: paginated('Daftar; tiap item membawa effectiveStatus (terkoreksi jadwal)', { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' }, effectiveStatus: { $ref: '#/components/schemas/QuizStatus' }, joinCode: { type: 'string' }, scheduledStartAt: { type: 'string' }, scheduledEndAt: { type: 'string' }, durationMinutes: { type: 'integer' }, maxViolations: { type: 'integer' }, questionCount: { type: 'integer' }, participantCount: { type: 'integer' }, classrooms: { type: 'array', items: { $ref: '#/components/schemas/ClassroomBrief' } } } }) },
+        summary: 'Daftar quiz — guru dipaksakan scope miliknya sendiri; admin semua',
+        parameters: [...paginationParams, { name: 'status', in: 'query', schema: { $ref: '#/components/schemas/QuizStatus' } }],
+        responses: { 200: paginated('Daftar', { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' }, scheduledStartAt: { type: 'string', format: 'date-time' }, scheduledEndAt: { type: 'string', format: 'date-time' }, maxViolations: { type: 'integer' }, passingScore: { type: 'integer' }, createdAt: { type: 'string', format: 'date-time' }, creator: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } }, participantCount: { type: 'integer' } } }, [{
+          id: X.quizId,
+          title: 'Ulangan Harian Matematika - Bab 1',
+          status: 'scheduled',
+          scheduledStartAt: X.start,
+          scheduledEndAt: X.end,
+          maxViolations: 3,
+          passingScore: 70,
+          createdAt: X.created,
+          creator: { id: X.guruId, name: 'Budi Santoso' },
+          participantCount: 30,
+        }], { page: 1, perPage: 20, total: 1, totalPages: 1 }) },
       },
-      post: { tags: ['Quizzes'], summary: 'Buat quiz (GURU/ADMIN) — lahir sebagai DRAFT; publikasi terpisah. Durasi harus ≤ rentang jadwal (422)', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 201: created('Draft dibuat', { type: 'object' }), 422: error('UNPROCESSABLE', 'kelas/soal tidak valid atau durasi melebihi jadwal') } },
+      post: { tags: ['Quizzes'], summary: 'Buat quiz (GURU/ADMIN) — lahir sebagai draft, langsung dengan targets + pick soal; konflik jadwal ⇒ 409 + details.conflicts', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 201: created('Draft dibuat', { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' } } }, { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'draft' }), 409: error('CONFLICT', 'bentrok jadwal'), 422: error('UNPROCESSABLE', 'soal sumber tidak ditemukan') } },
     },
     '/api/quizzes/{id}': {
-      get: { tags: ['Quizzes'], summary: 'Detail quiz + soal lengkap dengan kunci (pemilik/ADMIN)', parameters: [idPath('UUID quiz')], responses: { 200: okData('Detail', { type: 'object' }), 403: error('FORBIDDEN', 'bukan pemilik') } },
-      patch: { tags: ['Quizzes'], summary: 'Ubah quiz (pemilik/ADMIN) — ditolak 409 saat ONGOING/COMPLETED; classroomIds divalidasi ada & aktif; bentrok jadwal diverifikasi ulang', parameters: [idPath()], requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }), 409: error('CONFLICT') } },
-      delete: { tags: ['Quizzes'], summary: 'Hapus (DRAFT tanpa peserta) atau batalkan (COMPLETED→CANCELLED) — pemilik/ADMIN', parameters: [idPath()], responses: { 200: okData('{ cancelled: true|false }', { type: 'object' }), 409: error('CONFLICT', 'quiz masih ONGOING') } },
+      get: { tags: ['Quizzes'], summary: 'Detail quiz + targets + susunan soal snapshot (pemilik/ADMIN)', parameters: [idPath('ID quiz')], responses: { 200: okData('Detail', { type: 'object' }, {
+        id: X.quizId,
+        title: 'Ulangan Harian Matematika - Bab 1',
+        description: null,
+        status: 'draft',
+        scheduledStartAt: X.start,
+        scheduledEndAt: X.end,
+        startedAt: null,
+        endedAt: null,
+        maxViolations: 3,
+        randomizeQuestions: true,
+        randomizeAnswers: false,
+        passingScore: 70,
+        showResultToStudent: true,
+        createdAt: X.created,
+        creator: { id: X.guruId, name: 'Budi Santoso' },
+        targets: [{ id: 5, classId: X.kelas7A, studentId: null, class: { id: X.kelas7A, name: '7A' }, student: null }],
+        questions: [{ id: X.qqId, sourceQuestionId: X.soalId, questionOrder: 1, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1 }],
+      }), 403: error('FORBIDDEN', 'bukan pemilik') } },
+      patch: { tags: ['Quizzes'], summary: 'Simpan wizard — BENTUK BODY PENUH seperti POST (pemilik/ADMIN); ditolak 409 saat ongoing/completed; targets & questions di-replace; bentrok jadwal diverifikasi ulang', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 200: okData('Tersimpan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Quiz disimpan' }), 409: error('CONFLICT') } },
+      delete: { tags: ['Quizzes'], summary: 'Draft tanpa peserta → hapus permanen (204); sudah terpublish/berpeserta → batalkan (pemilik/ADMIN)', parameters: [idPath()], responses: { 200: okData('Dibatalkan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Quiz dibatalkan' }), 204: { description: 'Dihapus permanen (draft)' } } },
     },
     '/api/quizzes/{id}/questions': {
-      get: { tags: ['Quizzes'], summary: 'Susunan soal quiz (pemilik/ADMIN)', parameters: [idPath()], responses: { 200: okData('Susunan', { type: 'object', properties: { questions: { type: 'array', items: { type: 'object' } }, totalQuestions: { type: 'integer' }, totalPoints: { type: 'integer' } } }) } },
-      put: { tags: ['Quizzes'], summary: 'Replace-all susunan + bobot (pemilik/ADMIN) — 409 saat terkunci; duplikat soal 422', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['questions'], properties: { questions: { type: 'array', minItems: 1, items: { type: 'object', required: ['questionId'], properties: { questionId: { type: 'string', format: 'uuid' }, points: { type: 'integer', minimum: 1, maximum: 100 } } } } } } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }), 409: error('CONFLICT') } },
+      get: { tags: ['Quizzes'], summary: 'Susunan soal quiz beserta opsi + kunci — HANYA guru pemilik/admin (pemilik/ADMIN)', parameters: [idPath()], responses: { 200: okData('Susunan snapshot', { type: 'array', items: { type: 'object' } }, [{
+        id: X.qqId, sourceQuestionId: X.soalId, questionOrder: 1, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1,
+        options: [{ id: X.opsiA, optionLabel: 'A', optionText: '32', isCorrect: false }, { id: X.opsiB, optionLabel: 'B', optionText: '42', isCorrect: true }],
+      }]) } },
+      put: { tags: ['Quizzes'], summary: 'Ganti susunan soal (pemilik/ADMIN) — hanya draft/scheduled (409 selain itu); snapshot disalin ulang dari bank', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['questions'], properties: { questions: { type: 'array', minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/QuizQuestionPick' } } } } } } }, responses: { 200: okData('Tersimpan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Susunan soal disimpan' }), 409: error('CONFLICT', 'quiz ongoing/completed') } },
     },
     '/api/quizzes/{id}/publish': {
-      post: { tags: ['Quizzes'], summary: 'DRAFT → SCHEDULED (pemilik/ADMIN) — validasi ulang kelengkapan & bentrok; materialisasi peserta INVITED', parameters: [idPath()], responses: { 200: okData('Terjadwal', { type: 'object', properties: { message: { type: 'string' }, status: { type: 'string' }, invitedParticipants: { type: 'integer' } } }), 409: error('CONFLICT', 'sudah dipublikasikan / bentrok jadwal + details.conflicts'), 422: error('UNPROCESSABLE', 'belum ada soal/kelas, jadwal lewat') } },
+      post: { tags: ['Quizzes'], summary: 'draft → scheduled (pemilik/ADMIN) — dalam 1 transaksi: refresh snapshot soal+opsi dari bank, kunci urutan, materialisasi peserta invited dari target (snapshot kelas)', parameters: [idPath()], responses: { 200: okData('Terpublish', { type: 'object', properties: { message: { type: 'string' }, participantCount: { type: 'integer' } } }, { message: 'Quiz dipublish', participantCount: 30 }), 409: error('CONFLICT', 'bukan draft / bentrok jadwal + details.conflicts'), 422: error('UNPROCESSABLE', 'belum ada soal/target, jendela sudah lewat') } },
     },
     '/api/quizzes/{id}/start': {
-      post: { tags: ['Quizzes'], summary: 'Mulai ujian (pemilik/ADMIN) — semua JOINED → IN_PROGRESS atomik dengan deadline per peserta', parameters: [idPath()], responses: { 200: okData('Berjalan', { type: 'object', properties: { message: { type: 'string' }, status: { type: 'string', enum: ['ONGOING'] }, startedAt: { type: 'string' }, deadlineAt: { type: 'string' }, startedParticipants: { type: 'integer' } } }), 409: error('CONFLICT', 'status bukan SCHEDULED') } },
+      post: { tags: ['Quizzes'], summary: 'scheduled → ongoing (pemilik/ADMIN) — semua peserta joined di-startAttempt (baris jawaban dibuat per peserta, urutan/acak milik masing-masing)', parameters: [idPath()], responses: { 200: okData('Berjalan', { type: 'object', properties: { message: { type: 'string' }, startedParticipants: { type: 'integer' } } }, { message: 'Ujian dimulai', startedParticipants: 28 }), 409: error('CONFLICT', 'status bukan scheduled'), 422: error('UNPROCESSABLE', 'jendela waktu sudah lewat') } },
     },
     '/api/quizzes/{id}/end': {
-      post: { tags: ['Quizzes'], summary: 'Akhiri & kunci nilai (pemilik/ADMIN) — IN_PROGRESS/JOINED → ABANDONED dengan nilai tersimpan', parameters: [idPath()], responses: { 200: okData('Selesai', { type: 'object', properties: { message: { type: 'string' }, status: { type: 'string', enum: ['COMPLETED'] }, endedAt: { type: 'string' }, autoClosedParticipants: { type: 'integer' } } }), 409: error('CONFLICT') } },
+      post: { tags: ['Quizzes'], summary: 'ongoing → completed (pemilik/ADMIN) — batch: in_progress → timed_out, invited/joined → absent, skor dihitung ulang massal', parameters: [idPath()], responses: { 200: okData('Selesai', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Ujian diakhiri' }), 409: error('CONFLICT') } },
     },
     '/api/quizzes/{id}/waiting-room': {
       get: {
         tags: ['Monitoring'],
-        summary: 'Daftar hadir/belum + joinCode + canStart (pemilik/ADMIN; didesain untuk polling)',
+        summary: 'Daftar hadir peserta + counts (pemilik/ADMIN; didesain untuk polling)',
         parameters: [idPath()],
         responses: {
           200: okData('Waiting room', {
             type: 'object',
             properties: {
-              summary: { type: 'object', properties: { invited: { type: 'integer' }, joined: { type: 'integer' }, missing: { type: 'integer' }, canStart: { type: 'boolean' } } },
-              joinCode: { type: 'string' },
-              participants: { type: 'array', items: { type: 'object' } },
+              quiz: { type: 'object' },
+              counts: { type: 'object', properties: { invited: { type: 'integer' }, joined: { type: 'integer' }, inProgress: { type: 'integer' }, total: { type: 'integer' } } },
+              participants: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, joinedAt: { type: 'string', format: 'date-time', nullable: true }, classId: { type: 'integer', nullable: true }, user: { type: 'object' } } } },
             },
+          }, {
+            quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end },
+            counts: { invited: 18, joined: 10, inProgress: 2, total: 30 },
+            participants: [{ id: X.pesertaId, status: 'joined', joinedAt: X.now, classId: X.kelas7A, user: { id: X.userId, name: 'Andi Pratama', username: '20251010', avatarUrl: null } }],
           }),
         },
       },
@@ -558,118 +891,234 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     '/api/quizzes/{id}/monitor': {
       get: {
         tags: ['Monitoring'],
-        summary: 'Tabel live per peserta (pemilik/ADMIN) — satu groupBy agregat, query konstan; menutup peserta expired sebelum menyusun tabel',
+        summary: 'Tabel live per peserta + agregat pelanggaran (pemilik/ADMIN) — query konstan lewat groupBy',
         parameters: [idPath()],
         responses: {
-          200: okData('Baris peserta + summary agregat', {
+          200: okData('Baris peserta + violationTotals + violationCategories', {
             type: 'object',
             properties: {
               quiz: { type: 'object' },
-              summary: { type: 'object', properties: { total: { type: 'integer' }, inProgress: { type: 'integer' }, submitted: { type: 'integer' }, kicked: { type: 'integer' }, notJoined: { type: 'integer' }, totalAlerts: { type: 'integer' }, flagged: { type: 'integer' } } },
-              participants: { type: 'array', items: { type: 'object', properties: { participantId: { type: 'string' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number' }, answeredCount: { type: 'integer' }, totalQuestions: { type: 'integer' }, progressPercent: { type: 'integer' }, totalAlerts: { type: 'integer' }, violationCategories: { type: 'array', items: { $ref: '#/components/schemas/ViolationCategoryGroup' } }, remainingSeconds: { type: 'integer', nullable: true }, isStale: { type: 'boolean' }, canKick: { type: 'boolean' } } } },
-              serverTime: { type: 'string' },
+              participants: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, className: { type: 'string', nullable: true }, score: { type: 'number', nullable: true, description: '0-100; null sampai ada jawaban dinilai' }, violationCount: { type: 'integer' }, lastViolationAt: { type: 'string', format: 'date-time', nullable: true }, lastSeenAt: { type: 'string', format: 'date-time', nullable: true }, answeredCount: { type: 'integer' }, correctCount: { type: 'integer' }, isStale: { type: 'boolean', description: 'in_progress & lastSeenAt > 45 detik' }, kickReason: { type: 'string', nullable: true } } } },
+              violationTotals: { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, label: { type: 'string' }, category: { type: 'string' }, count: { type: 'integer' } } } },
+              violationCategories: { type: 'array', items: { $ref: '#/components/schemas/ViolationCategoryGroup' } },
             },
+          }, {
+            quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'ongoing', scheduledStartAt: X.start, scheduledEndAt: X.end, startedAt: X.start, maxViolations: 3, questionCount: 5 },
+            participants: [{
+              id: X.pesertaId,
+              status: 'in_progress',
+              className: '7A',
+              score: 60,
+              violationCount: 2,
+              lastViolationAt: X.now,
+              lastSeenAt: X.now,
+              answeredCount: 4,
+              correctCount: 3,
+              isStale: false,
+              kickReason: null,
+            }],
+            violationTotals: xViolationTotals,
+            violationCategories: xViolationCats,
           }),
-          429: error('RATE_LIMITED', '120/menit/guru — pakai SSE'),
         },
       },
     },
     '/api/quizzes/{id}/monitor/stream': {
       get: {
         tags: ['Monitoring'],
-        summary: 'SSE live (pemilik/ADMIN) — event: participant.joined/started/submitted/kicked/disqualified/heartbeat, violation.recorded, quiz.started/ended; keep-alive comment tiap 20 dtk',
+        summary: 'SSE live (pemilik/ADMIN) — event: quiz.started/ended, participant.joined/started/submitted/kicked/terminated/heartbeat, violation.recorded; keep-alive comment tiap 25 dtk; maks 12 stream per quiz (409)',
         parameters: [idPath()],
         responses: {
-          200: { description: 'text/event-stream — kerangka SSE: `event: <tipe>\\ndata: <json>\\n\\n`', content: { 'text/event-stream': { schema: { type: 'string' } } } },
-          422: error('UNPROCESSABLE', 'kap 12 stream aktif per quiz penuh'),
-          429: error('RATE_LIMITED', '10 koneksi baru/user/5 menit'),
+          200: { description: 'text/event-stream — frame: `event: <tipe>\\ndata: {"type","quizId","payload":{…},"at"}\\n\\n` (semua id integer)', content: { 'text/event-stream': { schema: { type: 'string' }, example: 'event: participant.joined\ndata: {"type":"participant.joined","quizId":12,"payload":{"participantId":501,"userId":45,"name":"Andi Pratama"},"at":"2026-10-06T02:30:00.000Z"}\n\n' } } },
+          409: error('CONFLICT', 'kap 12 stream aktif per quiz penuh — gunakan polling'),
         },
       },
     },
     '/api/quizzes/{id}/participants/{participantId}': {
-      get: { tags: ['Monitoring'], summary: 'Detail satu peserta: identitas, hasil, kategori + linimasa pelanggaran, jawaban (pemilik/ADMIN; keanggotaan quiz diverifikasi dua arah)', parameters: [idPath(), participantPath], responses: { 200: okData('Detail peserta', { type: 'object', properties: { participant: { type: 'object' }, result: { type: 'object' }, violations: { type: 'object', properties: { total: { type: 'integer' }, categories: { type: 'array', items: { $ref: '#/components/schemas/ViolationCategoryGroup' } }, timeline: { type: 'array', items: { type: 'object' } } } }, answers: { type: 'array', items: { type: 'object' } } } }), 404: error('NOT_FOUND', 'peserta bukan milik quiz ini') } },
+      get: { tags: ['Monitoring'], summary: 'Detail satu peserta: identitas datar + device + linimasa pelanggaran berlabel + jawaban terhadap snapshot (pemilik/ADMIN; keanggotaan quiz diverifikasi dua arah)', parameters: [idPath(), participantPath], responses: { 200: okData('Detail peserta', { type: 'object', properties: { id: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, violationCount: { type: 'integer' }, kickReason: { type: 'string', nullable: true }, user: { type: 'object' }, class: { type: 'object', nullable: true }, violations: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, typeCode: { type: 'string' }, action: { type: 'string', enum: ['warning', 'terminated'] }, clientEventId: { type: 'string', nullable: true }, occurredAt: { type: 'string', format: 'date-time' }, metadata: { type: 'object', nullable: true }, label: { type: 'string' }, category: { type: 'string' } } } }, answers: { type: 'array', items: { type: 'object' } } } }, {
+        id: X.pesertaId,
+        status: 'kicked',
+        joinedAt: X.now,
+        startedAt: X.start,
+        submittedAt: null,
+        lastSeenAt: X.now,
+        violationCount: 3,
+        score: 40,
+        kickedAt: X.now,
+        kickReason: 'Menyontek',
+        deviceId: 'android-123',
+        ipAddress: '10.0.0.5',
+        userAgent: 'MonitorUjian/1.0 (Android 13)',
+        user: { id: X.userId, name: 'Andi Pratama', username: '20251010', avatarUrl: null },
+        class: { id: X.kelas7A, name: '7A' },
+        violations: [{ id: 9001, typeCode: 'PASTE_ATTEMPT', action: 'warning', clientEventId: 'dev1-42', occurredAt: X.now, metadata: { durationMs: 120 }, label: 'Upaya menempel teks', category: 'INPUT' }],
+        answers: [{ id: 77001, position: 1, selectedOptionId: X.opsiB, answerText: null, isCorrect: true, pointsAwarded: 1, answeredAt: X.now, quizQuestion: { id: X.qqId, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1, options: [] }, selectedOption: { optionLabel: 'B', optionText: '42' }, points: 1 }],
+      }), 404: error('NOT_FOUND', 'peserta bukan milik quiz ini') } },
     },
     '/api/quizzes/{id}/participants/{participantId}/kick': {
-      post: { tags: ['Monitoring'], summary: 'Keluarkan peserta (pemilik/ADMIN) — atomik; sudah terminal ⇒ 409 dengan status sebenarnya, tidak ada event palsu', parameters: [idPath(), participantPath], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 3, maxLength: 255 } } } } } }, responses: { 200: okData('Peserta KICKED', { type: 'object' }), 409: error('CONFLICT') } },
+      post: { tags: ['Monitoring'], summary: 'Keluarkan peserta (pemilik/ADMIN) → kicked — atomik; sudah terminal ⇒ 409, tidak ada event palsu', parameters: [idPath(), participantPath], requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['reason'], properties: { reason: { type: 'string', minLength: 3, maxLength: 255 } } } } } }, responses: { 200: okData('Peserta dikeluarkan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Peserta dikeluarkan' }), 409: error('CONFLICT', 'status sudah terminal') } },
+    },
+
+    '/api/quizzes/{id}/grading': {
+      get: { tags: ['Grading'], summary: 'Antrean penilaian esai per peserta — hanya peserta dengan essayCount > 0 (pemilik/ADMIN)', parameters: [idPath()], responses: { 200: okData('Antrean', { type: 'array', items: { type: 'object', properties: { participantId: { type: 'integer' }, userName: { type: 'string' }, username: { type: 'string' }, className: { type: 'string', nullable: true }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, essayCount: { type: 'integer' }, gradedCount: { type: 'integer' }, pendingCount: { type: 'integer' } } } }, [{ participantId: X.pesertaId, userName: 'Andi Pratama', username: '20251010', className: '7A', status: 'submitted', score: null, essayCount: 2, gradedCount: 0, pendingCount: 2 }]) } },
+    },
+    '/api/quizzes/{id}/grading/{participantId}': {
+      get: { tags: ['Grading'], summary: 'Lembar penilaian: seluruh jawaban sesuai position; answerId string (BigInt) untuk PATCH (pemilik/ADMIN)', parameters: [idPath(), participantPath], responses: { 200: okData('Lembar', { type: 'object', properties: { participant: { type: 'object' }, items: { type: 'array', items: { type: 'object', properties: { answerId: { type: 'string' }, position: { type: 'integer' }, type: { $ref: '#/components/schemas/QuestionType' }, content: { type: 'string' }, points: { type: 'number' }, explanation: { type: 'string', nullable: true }, answerText: { type: 'string', nullable: true }, selectedOptionLabel: { type: 'string', nullable: true }, selectedOptionText: { type: 'string', nullable: true }, options: { type: 'array', items: { type: 'object' } }, pointsAwarded: { type: 'number', nullable: true }, isCorrect: { type: 'boolean', nullable: true } } } } } }, {
+        participant: { id: X.pesertaId, status: 'submitted', score: 75.5, user: { id: X.userId, name: 'Andi Pratama', username: '20251010' } },
+        items: [{ answerId: X.answerId, position: 2, type: 'essay', content: 'Jelaskan …', points: 4, explanation: null, answerText: 'Teks jawaban siswa', selectedOptionLabel: null, selectedOptionText: null, options: [], pointsAwarded: null, isCorrect: null }],
+      }), 404: error('NOT_FOUND') } },
+    },
+    '/api/quizzes/{id}/grading/answers/{answerId}': {
+      patch: {
+        tags: ['Grading'],
+        summary: 'Nilai satu jawaban esai (pemilik/ADMIN) — poin di-clamp ke bobot soal; MC & peserta yang belum selesai sesi ⇒ 422; skor peserta dihitung ulang atomik',
+        parameters: [idPath(), { name: 'answerId', in: 'path', required: true, description: 'id quiz_answers (BigInt) — kirim sebagai string persis dari lembar grading', schema: { type: 'string', pattern: '^[1-9][0-9]{0,18}$' } }],
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['pointsAwarded'], properties: { pointsAwarded: { type: 'number', minimum: 0 }, isCorrect: { type: 'boolean', nullable: true, description: 'default: poin penuh terhadap bobot = true' } } }, example: { pointsAwarded: 1.5, isCorrect: true } } } },
+        responses: { 200: okData('Tersimpan', { type: 'object', properties: { message: { type: 'string' }, score: { type: 'number', nullable: true } } }, { message: 'Penilaian disimpan', score: 75.5 }), 404: error('NOT_FOUND', 'answer bukan milik quiz ini'), 422: error('UNPROCESSABLE', 'bukan esai / peserta masih mengerjakan') },
+      },
     },
     '/api/quizzes/{id}/results': {
-      get: { tags: ['Results'], summary: 'Statistik + leaderboard (pemilik/ADMIN) — skor sama ⇒ submit lebih cepat di atas; tanpa kunci jawaban', parameters: [idPath()], responses: { 200: okData('Hasil', { type: 'object', properties: { quiz: { type: 'object' }, statistics: { type: 'object' }, leaderboard: { type: 'array', items: { type: 'object', properties: { rank: { type: 'integer' }, score: { type: 'number' }, totalAlerts: { type: 'integer' }, violationCategories: { type: 'array', items: { $ref: '#/components/schemas/ViolationCategoryGroup' } } } } } } }) } },
+      get: { tags: ['Results'], summary: 'Statistik + daftar peserta terurut skor desc, NULL terakhir (pemilik/ADMIN) — essayPending = jumlah esai belum dinilai; skor null sampai dinilai', parameters: [idPath()], responses: { 200: okData('Hasil', { type: 'object', properties: { quiz: { type: 'object' }, stats: { type: 'object', properties: { participantCount: { type: 'integer' }, gradedCount: { type: 'integer' }, passedCount: { type: 'integer' }, average: { type: 'number', nullable: true }, highest: { type: 'number', nullable: true }, lowest: { type: 'number', nullable: true } } }, participants: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, isPassed: { type: 'boolean', nullable: true }, submittedAt: { type: 'string', format: 'date-time', nullable: true }, violationCount: { type: 'integer' }, essayPending: { type: 'integer' }, user: { type: 'object' }, className: { type: 'string', nullable: true } } } } } }, {
+          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'completed', passingScore: 70, showResultToStudent: true, scheduledStartAt: X.start, scheduledEndAt: X.end, endedAt: X.end },
+          stats: { participantCount: 30, gradedCount: 27, passedCount: 18, average: 68.4, highest: 100, lowest: 20 },
+          participants: [
+            { id: X.pesertaId, status: 'submitted', score: 86.67, isPassed: true, submittedAt: X.end, violationCount: 2, essayPending: 0, user: { id: X.userId, name: 'Andi Pratama', username: '20251010' }, className: '7A' },
+            { id: 502, status: 'absent', score: null, isPassed: null, submittedAt: null, violationCount: 0, essayPending: 0, user: { id: 46, name: 'Bella Wijaya', username: '20251011' }, className: '7A' },
+          ],
+        }) } },
     },
     '/api/quizzes/{id}/export': {
-      get: { tags: ['Results'], summary: 'Unduh hasil (pemilik/ADMIN) — xlsx multi-sheet; csv hanya sheet Hasil dengan guard formula injection', parameters: [idPath(), { name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv'], default: 'xlsx' } }, { name: 'includeViolations', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'true' } }, { name: 'includeAnswers', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }], responses: { 200: { description: 'Berkas biner; audit quiz.export dicatat', content: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: { type: 'string', format: 'binary' } }, 'text/csv': { schema: { type: 'string', format: 'binary' } } } }, 429: error('RATE_LIMITED', '20/user/15 menit') } },
+      get: { tags: ['Results'], summary: 'Unduh hasil (pemilik/ADMIN) — xlsx multi-sheet (Ringkasan/Hasil/Pelanggaran/Jawaban); csv sheet Hasil saja + guard formula injection', parameters: [idPath(), { name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv'], default: 'xlsx' } }, { name: 'includeViolations', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'true' } }, { name: 'includeAnswers', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }], responses: { 200: { description: 'Berkas biner; audit quiz.export dicatat', content: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: { type: 'string', format: 'binary' } }, 'text/csv': { schema: { type: 'string', format: 'binary' } } } } } },
     },
 
     '/api/student/quizzes': {
-      get: { tags: ['Student'], summary: 'Daftar quiz siswa ini + saran action (JOIN|CONTINUE|VIEW_RESULT|LOCKED) — DRAFT tidak pernah keluar', parameters: paginationParams, responses: { 200: paginated('Daftar', { type: 'object', properties: { id: { type: 'string' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' }, action: { type: 'string', enum: ['JOIN', 'CONTINUE', 'VIEW_RESULT', 'LOCKED'] }, participation: { type: 'object', nullable: true, description: 'skor disembunyikan bila showResult mati atau belum selesai' } } }) } },
+      get: { tags: ['Student'], summary: 'Daftar kepesertaan siswa ini + saran action — baris peserta dibuat saat publish (tanpa join code); tidak berpaginasi', responses: { 200: okData('Daftar', { type: 'array', items: { type: 'object', properties: { participantId: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, joinedAt: { type: 'string', format: 'date-time', nullable: true }, startedAt: { type: 'string', format: 'date-time', nullable: true }, submittedAt: { type: 'string', format: 'date-time', nullable: true }, kickReason: { type: 'string', nullable: true }, action: { type: 'string', enum: ['join', 'wait', 'continue', 'view_result', 'locked'] }, quiz: { type: 'object' } } } }, [{
+          participantId: X.pesertaId,
+          status: 'invited',
+          score: null,
+          joinedAt: null,
+          startedAt: null,
+          submittedAt: null,
+          kickReason: null,
+          action: 'join',
+          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70 },
+        }]) } },
     },
-    '/api/student/quizzes/join': {
+    '/api/student/participants/{participantId}/join': {
       post: {
         tags: ['Student'],
-        summary: 'Masuk via kode join (SISWA) — wajib kelas target; terlambat saat ONGOING langsung IN_PROGRESS dengan deadline dipotong scheduledEndAt; signature dapat diwajibkan (mode jwt/all)',
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['joinCode'], properties: { joinCode: { type: 'string', minLength: 4, maxLength: 10, description: 'case-insensitive' }, deviceId: { type: 'string', maxLength: 128 } } }, example: { joinCode: 'K7M2QP' } } } },
+        summary: 'Masuk ruang tunggu (SISWA, milik sendiri) — invited → joined; tidak ada join code',
+        parameters: [participantPath],
+        requestBody: { content: { 'application/json': { schema: { type: 'object' }, example: {} } } },
         responses: {
-          200: okData('Peserta terdaftar', { type: 'object', properties: { participantId: { type: 'string' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, deadlineAt: { type: 'string', nullable: true }, remainingSeconds: { type: 'integer', nullable: true }, totalViolations: { type: 'integer' }, quiz: { type: 'object' }, serverTime: { type: 'string' } } }),
-          403: error('FORBIDDEN', 'bukan siswa di kelas target'),
-          404: error('NOT_FOUND', 'kode tidak ditemukan'),
-          409: error('CONFLICT', 'sudah selesai/dikeluarkan'),
-          422: error('UNPROCESSABLE', 'DRAFT / sudah berakhir / jadwal lewat'),
-          429: error('RATE_LIMITED', '15/siswa/5 menit — anti-sweep kode'),
+          200: okData('Bergabung', { type: 'object', properties: { id: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, joinedAt: { type: 'string', format: 'date-time' } } }, {
+            id: X.pesertaId,
+            status: 'joined',
+            joinedAt: X.now,
+          }),
+          404: error('NOT_FOUND', 'peserta bukan milik siswa ini'),
+          409: error('CONFLICT', 'ujian sudah berakhir / sudah bergabung'),
+        },
+      },
+    },
+    '/api/student/participants/{participantId}/start': {
+      post: {
+        tags: ['Student'],
+        summary: 'Mulai mengerjakan (SISWA) — quiz harus ongoing; membuat baris quiz_answers (position + option_order milik peserta); idempoten bila guru sudah start batch',
+        parameters: [participantPath],
+        requestBody: { content: { 'application/json': { schema: { type: 'object' }, example: {} } } },
+        responses: {
+          200: okData('Attempt dimulai', { type: 'object', properties: { participant: { type: 'object', properties: { id: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, startedAt: { type: 'string', format: 'date-time' } } }, serverTime: { type: 'string', format: 'date-time' }, scheduledEndAt: { type: 'string', format: 'date-time', description: 'Deadline — sisa waktu = scheduledEndAt − serverTime' } } }, {
+            participant: { id: X.pesertaId, status: 'in_progress', startedAt: X.now },
+            serverTime: X.now,
+            scheduledEndAt: X.end,
+          }),
+          422: error('UNPROCESSABLE', 'ujian belum dimulai pengawas / status tidak boleh mulai'),
         },
       },
     },
     '/api/student/participants/{participantId}/questions': {
-      get: { tags: ['Student'], summary: 'Soal pengerjaan (SISWA, milik sendiri) — tanpa isCorrect/answerKey/explanation; urutan terkunci per peserta (questionOrder)', parameters: [participantPath], responses: { 200: okData('Payload soal', { type: 'object', properties: { questions: { type: 'array', items: { type: 'object', properties: { number: { type: 'integer' }, quizQuestionId: { type: 'string' }, questionId: { type: 'string' }, type: { $ref: '#/components/schemas/QuestionType' }, text: { type: 'string' }, points: { type: 'integer' }, options: { type: 'array', items: { type: 'object' } }, savedAnswer: { type: 'object', nullable: true } } } }, remainingSeconds: { type: 'integer', nullable: true }, answeredCount: { type: 'integer' }, totalQuestions: { type: 'integer' } } }), 422: error('UNPROCESSABLE', 'belum dimulai / waktu habis') } },
+      get: { tags: ['Student'], summary: 'Soal pengerjaan (SISWA, milik sendiri) — tanpa isCorrect/explanation selamanya; urutan = position peserta, opsi = option_order; wajib sudah start (409)', parameters: [participantPath], responses: { 200: okData('Payload soal', { type: 'object', properties: { participant: { type: 'object' }, quiz: { type: 'object' }, serverTime: { type: 'string', format: 'date-time' }, items: { type: 'array', items: { type: 'object', properties: { quizQuestionId: { type: 'integer' }, position: { type: 'integer' }, type: { $ref: '#/components/schemas/QuestionType' }, content: { type: 'string' }, imageUrl: { type: 'string', nullable: true }, points: { type: 'number' }, options: { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, optionLabel: { type: 'string' }, optionText: { type: 'string' }, imageUrl: { type: 'string', nullable: true } } } }, saved: { type: 'object', properties: { selectedOptionId: { type: 'integer', nullable: true }, answerText: { type: 'string', nullable: true } } } } } } } }, {
+        participant: { id: X.pesertaId, status: 'in_progress', startedAt: X.now },
+        quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'ongoing', scheduledEndAt: X.end, showResultToStudent: true, passingScore: 70 },
+        serverTime: X.now,
+        items: [{
+          quizQuestionId: X.qqId,
+          position: 1,
+          type: 'multiple_choice',
+          content: 'Hasil dari 15 + 27 adalah ...',
+          imageUrl: null,
+          points: 1,
+          options: [
+            { id: X.opsiA, optionLabel: 'A', optionText: '32', imageUrl: null },
+            { id: X.opsiB, optionLabel: 'B', optionText: '42', imageUrl: null },
+          ],
+          saved: { selectedOptionId: null, answerText: null },
+        }],
+      }), 409: error('CONFLICT', 'mulai ujian terlebih dahulu') } },
     },
     '/api/student/participants/{participantId}/answers': {
       post: {
         tags: ['Student'],
-        summary: 'Autosave (SISWA) — upsert idempoten ≤200; dinilai server-side; guard atomik menolak tulis bila sesi terminal; skor berjalan dibatasi recompute 1×/12 dtk',
+        summary: 'Autosave (SISWA) — ≤200 item; hanya UPDATE baris jawaban hasil start; MC dinilai seketika dari snapshot, essay disimpan mentah; sesi terminal/jendela lewat ⇒ 409',
         parameters: [participantPath],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['answers'], properties: { answers: { type: 'array', minItems: 1, maxItems: 200, items: { type: 'object', required: ['questionId'], properties: { questionId: { type: 'string', format: 'uuid' }, selectedOptionId: { type: 'string', format: 'uuid', nullable: true }, selectedOptionIds: { type: 'array', maxItems: 6, items: { type: 'string', format: 'uuid' } }, textAnswer: { type: 'string', maxLength: 2000, nullable: true }, isFlagged: { type: 'boolean', default: false }, timeSpentSeconds: { type: 'integer', minimum: 0, maximum: 86400, default: 0 } } } } } }, example: { answers: [{ questionId: '…', selectedOptionId: '…' }] } } } },
-        responses: { 200: okData('Tersimpan + yang ditolak per item', { type: 'object', properties: { saved: { type: 'integer' }, rejected: { type: 'array', items: { type: 'object' } }, answeredCount: { type: 'integer' }, remainingSeconds: { type: 'integer', nullable: true } } }), 401: error('SIGNATURE_INVALID', 'bila mode jwt/all tanpa tanda tangan'), 422: error('UNPROCESSABLE', 'sesi ditutup/waktu habis'), 429: error('RATE_LIMITED', '30/menit/peserta') },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['answers'], properties: { answers: { type: 'array', minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/StudentAnswerItem' } } } }, example: { answers: [{ quizQuestionId: X.qqId, selectedOptionId: X.opsiB }, { quizQuestionId: 42, answerText: 'Jawaban esai…' }] } } } },
+        responses: { 200: okData('Tersimpan + skor berjalan', { type: 'object', properties: { saved: { type: 'integer' }, rejected: { type: 'integer', description: 'quizQuestionId yang tidak ada pada attempt peserta' }, score: { type: 'number', nullable: true } } }, { saved: 2, rejected: 0, score: 60 }), 409: error('CONFLICT', 'status sesi bukan in_progress / waktu habis'), 413: error('PAYLOAD_TOO_LARGE') },
       },
     },
     '/api/student/participants/{participantId}/violations': {
       post: {
         tags: ['Student'],
-        summary: 'Rekam pelanggaran (SISWA) — tunggal/batch ≤50; metadata ≤20 kunci/2KB primitif; screenshotUrl http/https; detectedAt dipangkas ke jendela sesi; dapat memicu auto-disqualify',
+        summary: 'Rekam pelanggaran (SISWA) — batch 1-50, body ≤128KB; idempoten via clientEventId; saat violationCount mencapai maxViolations sesi → terminated (event SSE participant.terminated)',
         parameters: [participantPath],
-        requestBody: { required: true, content: { 'application/json': { schema: { oneOf: [
-          { type: 'object', required: ['type'], properties: { type: { type: 'string', enum: ['TAB_SWITCH', 'WINDOW_BLUR', 'FULLSCREEN_EXIT', 'PAGE_RELOAD', 'PAGE_LEAVE_ATTEMPT', 'COPY_ATTEMPT', 'PASTE_ATTEMPT', 'RIGHT_CLICK', 'DEVTOOLS_OPEN', 'PRINT_SCREEN', 'FACE_NOT_DETECTED', 'MULTIPLE_FACES', 'CAMERA_BLOCKED', 'NETWORK_DISCONNECT', 'OTHER'] }, severity: { type: 'string', enum: ['LOW', 'MEDIUM', 'HIGH'] }, durationMs: { type: 'integer', minimum: 0, maximum: 86400000 }, metadata: { type: 'object', additionalProperties: { type: ['string', 'number', 'boolean', 'null'] } }, screenshotUrl: { type: 'string', format: 'uri' }, detectedAt: { type: 'string', format: 'date-time' } }, title: 'Tunggal' },
-          { type: 'object', required: ['violations'], properties: { violations: { type: 'array', minItems: 1, maxItems: 50, items: { type: 'object' } } }, title: 'Batch' },
-        ] }, example: { type: 'TAB_SWITCH', durationMs: 4200 } } } },
-        responses: { 200: okData('Rekor + toleransi', { type: 'object', properties: { recorded: { type: 'integer' }, totalViolations: { type: 'integer' }, maxViolations: { type: 'integer' }, remainingAllowance: { type: 'integer', nullable: true }, warningLevel: { type: 'string', enum: ['NORMAL', 'FINAL_WARNING', 'EXCEEDED'] }, disqualified: { type: 'boolean' }, message: { type: 'string', nullable: true } } }), 429: error('RATE_LIMITED', '120/menit/peserta') },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['violations'], properties: { violations: { type: 'array', minItems: 1, maxItems: 50, items: { $ref: '#/components/schemas/ViolationEventItem' } } } }, examples: {
+          web: { summary: 'Web: pindah tab', value: { violations: [{ typeCode: 'TAB_SWITCH', clientEventId: 'dev1-20261006-0001', durationMs: 4200 }] } },
+          mobile: { summary: 'Mobile: siswa pindah aplikasi', value: { violations: [{ typeCode: 'APP_BACKGROUND', clientEventId: 'dev1-20261006-0002', metadata: { platform: 'android', model: 'SM-A032F', osVersion: 'Android 13' } }] } },
+        } } } },
+        responses: { 200: okData('Rekor + auto-terminate', { type: 'object', properties: { recorded: { type: 'integer', description: '0 bila semua clientEventId duplikat' }, violationCount: { type: 'integer' }, terminated: { type: 'boolean' } } }, {
+          recorded: 1,
+          violationCount: 3,
+          terminated: true,
+        }), 409: error('CONFLICT', 'status sesi terminal'), 413: error('PAYLOAD_TOO_LARGE'), 422: error('UNPROCESSABLE', 'typeCode tidak dikenal') },
       },
     },
     '/api/student/participants/{participantId}/heartbeat': {
-      post: { tags: ['Student'], summary: 'Heartbeat (SISWA, saran tiap 15 dtk) — sinkron sisa waktu server; menutup sesi ABANDONED saat deadline lewat (event hanya bila transisi nyata)', parameters: [participantPath], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { currentQuestionIndex: { type: 'integer', minimum: 0 } } }, example: { currentQuestionIndex: 0 } } } }, responses: { 200: okData('Status sesi', { type: 'object', properties: { status: { $ref: '#/components/schemas/ParticipantStatus' }, active: { type: 'boolean' }, remainingSeconds: { type: 'integer' }, totalViolations: { type: 'integer' }, maxViolations: { type: 'integer' }, serverTime: { type: 'string' } } }), 429: error('RATE_LIMITED', '30/menit/peserta') } },
+      post: { tags: ['Student'], summary: 'Heartbeat (SISWA, saran tiap 15 dtk) — tulis last_seen_at di-throttle >20 dtk; menutup sesi timed_out saat scheduledEndAt lewat (event participant.submitted reason=timed_out)', parameters: [participantPath], requestBody: { content: { 'application/json': { schema: { type: 'object' }, example: {} } } }, responses: { 200: okData('Status sesi + sisa waktu server', { type: 'object', properties: { status: { $ref: '#/components/schemas/ParticipantStatus' }, serverTime: { type: 'string', format: 'date-time' }, remainingSeconds: { type: 'integer' } } }, { status: 'in_progress', serverTime: X.now, remainingSeconds: 1799 }) } },
     },
     '/api/student/participants/{participantId}/submit': {
       post: {
         tags: ['Student'],
-        summary: 'Kumpulkan (SISWA) — jawaban terakhir boleh disertakan & tetap diterima walau telat (=> ABANDONED); finalize atomik, skor terkunci',
+        summary: 'Kumpulkan (SISWA) — jawaban terakhir opsional disimpan dulu; telat dari jendela ⇒ status timed_out; skor null selama ada esai belum dinilai',
         parameters: [participantPath],
-        requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { answers: { type: 'array', maxItems: 200, items: { type: 'object' } }, reason: { type: 'string', enum: ['MANUAL', 'TIMEOUT'], default: 'MANUAL' } } } } } },
-        responses: { 200: okData('Ter-submit; result=null bila guru mematikan showResult', { type: 'object', properties: { participantId: { type: 'string' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, submittedAt: { type: 'string' }, totalViolations: { type: 'integer' }, message: { type: 'string' }, result: { type: 'object', nullable: true } } }), 409: error('CONFLICT', 'sudah dikumpulkan/ditutup'), 422: error('UNPROCESSABLE', 'belum dimulai') },
+        requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { answers: { type: 'array', maxItems: 200, items: { $ref: '#/components/schemas/StudentAnswerItem' } } } } } } },
+        responses: { 200: okData('Ter-submit', { type: 'object', properties: { status: { type: 'string', enum: ['submitted', 'timed_out'] }, score: { type: 'number', nullable: true }, submittedAt: { type: 'string', format: 'date-time' } } }, {
+          status: 'submitted',
+          score: 86.67,
+          submittedAt: X.end,
+        }), 409: error('CONFLICT', 'sudah terkumpul / bukan in_progress') },
       },
     },
     '/api/student/participants/{participantId}/result': {
       get: {
         tags: ['Student'],
-        summary: 'Hasil milik siswa — gerbang 3 lapis: selesai → showResult guru → kunci/pembahasan hanya keluar bila quiz COMPLETED/jadwal lewat (anti bocor saat ONGOING)',
+        summary: 'Hasil milik siswa — review (kunci + pembahasan) hanya keluar bila quiz selesai DAN showResultToStudent (canReview); skor null menunggu grading esai',
         parameters: [participantPath],
         responses: {
-          200: okData('Bila quiz masih live: review=null, message menjelaskan', {
+          200: okData('Hasil + items', {
             type: 'object',
             properties: {
-              status: { $ref: '#/components/schemas/ParticipantStatus' },
-              violations: { type: 'object' },
-              result: { type: 'object', nullable: true },
-              review: { type: 'array', nullable: true, items: { type: 'object' } },
+              participant: { type: 'object', properties: { id: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, isPassed: { type: 'boolean', nullable: true }, submittedAt: { type: 'string', format: 'date-time', nullable: true }, violationCount: { type: 'integer' }, kickReason: { type: 'string', nullable: true } } },
+              quiz: { type: 'object' },
+              canReview: { type: 'boolean' },
+              items: { type: 'array', items: { type: 'object', properties: { position: { type: 'integer' }, type: { $ref: '#/components/schemas/QuestionType' }, content: { type: 'string' }, points: { type: 'number' }, selectedOptionLabel: { type: 'string', nullable: true }, answerText: { type: 'string', nullable: true }, isCorrect: { type: 'boolean', nullable: true }, pointsAwarded: { type: 'number', nullable: true }, review: { type: 'object', nullable: true, description: '{ explanation, options[+isCorrect] } — null selama canReview false' } } } },
             },
+          }, {
+            participant: { id: X.pesertaId, status: 'submitted', score: 86.67, isPassed: true, submittedAt: X.end, violationCount: 2, kickReason: null },
+            quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'completed', endedAt: X.end, scheduledEndAt: X.end, passingScore: 70, showResultToStudent: true },
+            canReview: true,
+            items: [{ position: 1, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1, selectedOptionLabel: 'B', answerText: null, isCorrect: true, pointsAwarded: 1, review: { explanation: '15 + 27 = 42', options: [{ optionLabel: 'A', optionText: '32', isCorrect: false }, { optionLabel: 'B', optionText: '42', isCorrect: true }] } }],
           }),
-          403: error('FORBIDDEN', 'hasil milik peserta lain'),
-          422: error('UNPROCESSABLE', 'belum mengumpulkan'),
+          404: error('NOT_FOUND', 'hasil milik peserta lain'),
         },
       },
     },

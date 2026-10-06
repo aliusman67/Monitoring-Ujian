@@ -12,15 +12,15 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/auth/refresh - tukar refresh token dengan access token baru.
  *
- * Memakai rotasi: setiap refresh menghasilkan token baru dan mencabut yang lama.
- * Jika token yang sudah dicabut dipakai lagi, itu indikasi token dicuri, maka
- * seluruh refresh token milik user tersebut ikut dicabut.
+ * Memakai rotasi: setiap refresh menghasilkan baris auth_sessions baru dan
+ * mencabut yang lama (replaced_by_id). Jika token yang sudah dicabut dipakai
+ * lagi, itu indikasi token dicuri, maka seluruh sesi milik user ikut dicabut.
  */
 export const POST = handle(async (request: Request) => {
   const body = await parseBody(request, refreshSchema);
   const ip = clientIp(request) ?? 'unknown';
 
-  // Rotasirefresh adalah endpoint "tukar kredensial panjang-umur dengan akses
+  // Rotasi refresh adalah endpoint "tukar kredensial panjang-umur dengan akses
   // baru"; tanpa batas laju ia bisa disweep untuk menebak token atau untuk
   // memicu pencabutan massal (reuse detection) milik user lain.
   await rateLimitIp('refresh', ip === 'unknown' ? undefined : ip, 30, 3_000, 300);
@@ -34,36 +34,47 @@ export const POST = handle(async (request: Request) => {
   const separator = claims.jti.indexOf('.');
   if (separator < 0) throw ApiError.unauthorized('Refresh token tidak valid');
 
-  const tokenId = claims.jti.slice(0, separator);
+  const sessionId = Number.parseInt(claims.jti.slice(0, separator), 10);
   const rawToken = claims.jti.slice(separator + 1);
+  if (!Number.isInteger(sessionId) || sessionId <= 0) {
+    throw ApiError.unauthorized('Refresh token tidak valid');
+  }
 
-  const stored = await prisma.refreshToken.findUnique({
-    where: { id: tokenId },
+  const stored = await prisma.authSession.findUnique({
+    where: { id: sessionId },
     select: {
       id: true,
       userId: true,
-      tokenHash: true,
+      refreshTokenHash: true,
       expiresAt: true,
       revokedAt: true,
       deviceId: true,
-      user: { select: { id: true, email: true, fullName: true, role: true, isActive: true } },
+      user: {
+        select: {
+          id: true,
+          username: true,
+          name: true,
+          status: true,
+          role: { select: { name: true } },
+        },
+      },
     },
   });
 
-  if (!stored || !safeEqual(hashToken(rawToken), stored.tokenHash)) {
+  if (!stored || !safeEqual(hashToken(rawToken), stored.refreshTokenHash)) {
     throw ApiError.unauthorized('Refresh token tidak valid');
   }
 
   if (stored.revokedAt) {
     // Deteksi penggunaan ulang: cabut seluruh sesi JWT user demi keamanan.
-    await prisma.refreshToken.updateMany({
+    await prisma.authSession.updateMany({
       where: { userId: stored.userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
     writeAudit({
       actorId: stored.userId,
       action: 'auth.refresh_reuse_detected',
-      entityType: 'refresh_token',
+      entityType: 'auth_session',
       entityId: stored.id,
       request,
     });
@@ -74,7 +85,7 @@ export const POST = handle(async (request: Request) => {
     throw ApiError.unauthorized('Refresh token kedaluwarsa. Silakan login kembali');
   }
 
-  if (!stored.user.isActive) {
+  if (stored.user.status !== 'active') {
     throw ApiError.forbidden('Akun Anda telah dinonaktifkan');
   }
 
@@ -82,10 +93,10 @@ export const POST = handle(async (request: Request) => {
   const expiresAt = new Date(Date.now() + env.refreshTtlDays * 24 * 60 * 60 * 1000);
 
   const next = await prisma.$transaction(async (tx) => {
-    const created = await tx.refreshToken.create({
+    const created = await tx.authSession.create({
       data: {
         userId: stored.userId,
-        tokenHash: hashToken(rawNext),
+        refreshTokenHash: hashToken(rawNext),
         expiresAt,
         userAgent: userAgent(request),
         ipAddress: clientIp(request),
@@ -94,7 +105,7 @@ export const POST = handle(async (request: Request) => {
       select: { id: true },
     });
 
-    await tx.refreshToken.update({
+    await tx.authSession.update({
       where: { id: stored.id },
       data: { revokedAt: new Date(), replacedById: created.id },
     });
@@ -105,9 +116,9 @@ export const POST = handle(async (request: Request) => {
   const [accessToken, refreshToken] = await Promise.all([
     signAccessToken({
       userId: stored.user.id,
-      role: stored.user.role,
-      email: stored.user.email,
-      name: stored.user.fullName,
+      role: stored.user.role.name,
+      username: stored.user.username,
+      name: stored.user.name,
     }),
     signRefreshToken({ userId: stored.userId, tokenId: `${next.id}.${rawNext}` }),
   ]);

@@ -1,83 +1,54 @@
-import { ParticipantStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, assertUuid, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, assertId, handle, ok, parseBody } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
-import { assertSignedRequest } from '@/lib/signature';
-import { writeAudit } from '@/lib/audit';
-import { publish } from '@/lib/services/event-bus';
-import { finalizeParticipant, TERMINAL_STATUSES } from '@/lib/services/participant';
 import { kickParticipantSchema } from '@/lib/validators/quiz';
+import { finalizeParticipant } from '@/lib/services/participant';
+import { publish } from '@/lib/services/event-bus';
+import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: Promise<{ id: string; participantId: string }> };
-
 /**
- * POST /api/quizzes/{id}/participants/{participantId}/kick - tombol "Kick".
- *
- * Peserta dikeluarkan, bukan dihapus: jawaban dan jejak pelanggarannya tetap
- * disimpan dan nilainya dikunci apa adanya, sehingga keputusan guru dapat
- * ditinjau ulang jika disanggah.
+ * POST /api/quizzes/{id}/participants/{participantId}/kick - keluarkan peserta
+ * secara manual beserta alasan (ditampilkan ke siswa & terekam di export).
  */
-export const POST = handle(async (request: Request, { params }: RouteContext) => {
+export const POST = handle(async (request: Request, context: { params: Promise<{ id: string; participantId: string }> }) => {
   const auth = await requireStaff(request);
-  await assertSignedRequest(request, auth);
-  const { id, participantId } = await params;
-  assertUuid(id, 'Peserta tidak ditemukan pada quiz ini');
-  assertUuid(participantId, 'Peserta tidak ditemukan pada quiz ini');
+  const { id, participantId: rawParticipant } = await context.params;
+  const quizId = assertId(id);
+  const participantId = assertId(rawParticipant);
   const body = await parseBody(request, kickParticipantSchema);
 
-  const participant = await prisma.quizParticipant.findUnique({
-    where: { id: participantId },
-    select: {
-      id: true,
-      quizId: true,
-      status: true,
-      student: { select: { id: true, fullName: true, nis: true } },
-      quiz: { select: { id: true, createdById: true, title: true } },
-    },
+  const quiz = await prisma.quiz.findUniqueOrThrow({
+    where: { id: quizId },
+    select: { id: true, createdBy: true },
+  });
+  assertOwnerOrAdmin(auth, quiz.createdBy);
+
+  const moved = await prisma.$transaction(async (tx) => {
+    const participant = await tx.quizParticipant.findFirst({
+      where: { id: participantId, quizId },
+      select: { id: true, userId: true },
+    });
+    if (!participant) throw ApiError.notFound();
+    const changed = await finalizeParticipant(tx, participantId, 'kicked', {
+      kickedBy: { connect: { id: auth.user.id } },
+      kickedAt: new Date(),
+      kickReason: body.reason,
+    });
+    return changed ? participant.userId : null;
   });
 
-  if (!participant || participant.quizId !== id) {
-    throw ApiError.notFound('Peserta tidak ditemukan pada quiz ini');
-  }
-  assertOwnerOrAdmin(auth, participant.quiz.createdById);
-
-  if (TERMINAL_STATUSES.includes(participant.status)) {
-    throw ApiError.conflict(
-      `Peserta sudah berstatus ${participant.status} dan tidak dapat dikeluarkan lagi`,
-    );
+  if (moved === null) {
+    throw ApiError.conflict('Peserta sudah berada pada status terminal');
   }
 
-  // finalizeParticipant atomik (updateMany kondisional). Cek hasilnya: bila
-  // FALSE, peserta keburu submit/diskualifikasi oleh proses lain di antara
-  // pembacaan status di atas dan finalisasi ini. Tanpa pemeriksaan, handler
-  // mengirim event 'participant.kicked' PALSU ke monitoring dan audit
-  // mencatat pemaksaan yang sebenarnya tidak terjadi.
-  const finalized = await finalizeParticipant({
+  publish(quizId, 'participant.kicked', {
+    quizId,
     participantId,
-    status: ParticipantStatus.KICKED,
-    kickedById: auth.user.id,
-    kickReason: body.reason,
-  });
-
-  const updated = await prisma.quizParticipant.findUniqueOrThrow({
-    where: { id: participantId },
-    select: { id: true, status: true, score: true, kickedAt: true, kickReason: true },
-  });
-
-  if (!finalized) {
-    throw ApiError.conflict(
-      `Status peserta berubah menjadi ${updated.status} sebelum kick dieksekusi; tidak ada yang diubah`,
-    );
-  }
-
-  publish(id, 'participant.kicked', {
-    participantId,
-    studentId: participant.student.id,
-    studentName: participant.student.fullName,
+    userId: moved,
     reason: body.reason,
-    kickedBy: auth.user.fullName,
+    kickedBy: auth.user.id,
   });
 
   writeAudit({
@@ -85,17 +56,9 @@ export const POST = handle(async (request: Request, { params }: RouteContext) =>
     action: 'participant.kick',
     entityType: 'quiz_participant',
     entityId: participantId,
-    metadata: {
-      quizId: id,
-      quizTitle: participant.quiz.title,
-      studentId: participant.student.id,
-      reason: body.reason,
-    },
+    metadata: { reason: body.reason },
     request,
   });
 
-  return ok({
-    message: `${participant.student.fullName} telah dikeluarkan dari quiz`,
-    participant: { ...updated, score: Number(updated.score) },
-  });
+  return ok({ message: 'Peserta dikeluarkan' });
 });

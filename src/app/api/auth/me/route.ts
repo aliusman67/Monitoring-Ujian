@@ -12,34 +12,39 @@ export const GET = handle(async (request: Request) => {
     where: { id: auth.user.id },
     select: {
       id: true,
+      username: true,
+      name: true,
       email: true,
-      fullName: true,
-      role: true,
-      nis: true,
-      nip: true,
       phone: true,
       gender: true,
       avatarUrl: true,
-      isActive: true,
+      status: true,
       mustChangePw: true,
       lastLoginAt: true,
       createdAt: true,
-      enrollments: {
+      role: { select: { id: true, name: true } },
+      siswa: {
         select: {
-          classroom: {
-            select: { id: true, name: true, gradeLevel: true, academicYear: true },
+          nis: true,
+          studentClasses: {
+            select: { class: { select: { id: true, name: true, status: true } } },
           },
         },
       },
+      guru: { select: { nip: true } },
     },
   });
 
-  const { enrollments, mustChangePw, ...profile } = user;
+  const { role, siswa, guru, mustChangePw, status, ...profile } = user;
 
   return ok({
     ...profile,
+    status,
+    role: role.name,
     mustChangePassword: mustChangePw,
-    classrooms: enrollments.map((e) => e.classroom),
+    nis: siswa?.nis ?? null,
+    nip: guru?.nip ?? null,
+    classes: siswa?.studentClasses.map((entry) => entry.class) ?? [],
     authStrategy: auth.strategy,
   });
 });

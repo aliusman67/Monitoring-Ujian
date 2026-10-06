@@ -1,196 +1,149 @@
-import { ParticipantStatus, Prisma, QuizStatus, Role } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { handle, ok } from '@/lib/http';
 import { requireAuth } from '@/lib/auth';
+import { RoleName } from '@/lib/roles';
+import type { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
 
-/** Field ringkas untuk kartu quiz di dashboard. */
-const quizCardSelect = {
+interface QuizRingkas {
+  id: number;
+  title: string;
+  status: string;
+  scheduledStartAt: Date;
+  scheduledEndAt: Date;
+  participantCount: number;
+}
+
+const QUIZ_RINGKAS_SELECT = {
   id: true,
   title: true,
   status: true,
-  joinCode: true,
   scheduledStartAt: true,
   scheduledEndAt: true,
-  durationMinutes: true,
-  subject: { select: { id: true, code: true, name: true } },
+  _count: { select: { participants: true } },
 } satisfies Prisma.QuizSelect;
 
-/** Salam berbahasa Indonesia berdasarkan jam server. */
-function greetingForHour(hour: number): string {
-  if (hour >= 5 && hour < 11) return 'Selamat pagi';
-  if (hour >= 11 && hour < 15) return 'Selamat siang';
-  if (hour >= 15 && hour < 18) return 'Selamat sore';
-  return 'Selamat malam';
+function toRingkas(quiz: Prisma.QuizGetPayload<{ select: typeof QUIZ_RINGKAS_SELECT }>): QuizRingkas {
+  const { _count, ...rest } = quiz;
+  return { ...rest, participantCount: _count.participants };
 }
 
 /**
- * Lengkapi hitungan per status agar setiap status selalu muncul (default 0).
- * Bentuk _count dibuat longgar karena tipe hasil groupBy melebar saat dipakai
- * di dalam prisma.$transaction([...]).
- */
-function toStatusCounts(
-  groups: ReadonlyArray<{ status: QuizStatus; _count?: { _all?: number | null } | boolean | null }>,
-): Record<QuizStatus, number> {
-  const counts: Record<QuizStatus, number> = {
-    [QuizStatus.DRAFT]: 0,
-    [QuizStatus.SCHEDULED]: 0,
-    [QuizStatus.ONGOING]: 0,
-    [QuizStatus.COMPLETED]: 0,
-    [QuizStatus.CANCELLED]: 0,
-  };
-  for (const group of groups) {
-    const count = group._count;
-    if (count && typeof count === 'object') counts[group.status] = count._all ?? 0;
-  }
-  return counts;
-}
-
-/**
- * GET /api/dashboard/overview - kartu ringkasan beranda.
- *
- * Isi kartu dibatasi per peran: admin melihat agregat sekolah, guru hanya
- * miliknya, siswa melihat jadwal serta hasil pribadinya. Hitungan digabung
- * dalam satu transaksi agar hemat round-trip ke database.
+ * GET /api/dashboard/overview - kartu ringkasan sesuai role + quiz
+ * berlangsung/mendatang.
  */
 export const GET = handle(async (request: Request) => {
   const auth = await requireAuth(request);
   const now = new Date();
-  const welcome = {
-    fullName: auth.user.fullName,
-    role: auth.user.role,
-    greeting: greetingForHour(now.getHours()),
+
+  const ongoingWhere: Prisma.QuizWhereInput = { status: 'ongoing' };
+  const upcomingWhere: Prisma.QuizWhereInput = {
+    status: 'scheduled',
+    scheduledStartAt: { gte: now },
   };
 
-  if (auth.user.role === Role.ADMIN) {
-    const [
-      activeStudents,
-      activeTeachers,
-      totalClassrooms,
-      totalQuestions,
-      totalQuizzes,
-      quizStatusGroups,
-      recentQuizzes,
-      upcomingQuizzes,
-    ] = await prisma.$transaction([
-      prisma.user.count({ where: { role: Role.STUDENT, isActive: true } }),
-      prisma.user.count({ where: { role: Role.TEACHER, isActive: true } }),
-      prisma.classroom.count(),
-      prisma.question.count(),
-      prisma.quiz.count(),
-      prisma.quiz.groupBy({ by: ['status'], _count: { _all: true }, orderBy: { status: 'asc' } }),
-      prisma.quiz.findMany({
-        orderBy: { createdAt: 'desc' },
-        take: 5,
-        select: { ...quizCardSelect, createdBy: { select: { id: true, fullName: true } } },
-      }),
-      prisma.quiz.findMany({
-        where: { status: QuizStatus.SCHEDULED, scheduledStartAt: { gte: now } },
-        orderBy: { scheduledStartAt: 'asc' },
-        take: 5,
-        select: { ...quizCardSelect, createdBy: { select: { id: true, fullName: true } } },
-      }),
-    ]);
-
-    return ok({
-      welcome,
-      stats: {
-        activeStudents,
-        activeTeachers,
-        totalClassrooms,
-        totalQuestions,
-        totalQuizzes,
-        quizByStatus: toStatusCounts(quizStatusGroups),
-      },
-      recentQuizzes,
-      upcomingQuizzes,
-    });
-  }
-
-  if (auth.user.role === Role.TEACHER) {
-    const me = auth.user.id;
-    const [questionsCreated, quizStatusGroups, ongoingQuizzes, upcomingQuizzes] =
-      await prisma.$transaction([
-        prisma.question.count({ where: { createdById: me } }),
-        prisma.quiz.groupBy({
-          by: ['status'],
-          where: { createdById: me },
-          _count: { _all: true },
-          orderBy: { status: 'asc' },
-        }),
-        prisma.quiz.findMany({
-          where: { createdById: me, status: QuizStatus.ONGOING },
-          orderBy: { startedAt: 'desc' },
-          select: quizCardSelect,
-        }),
-        prisma.quiz.findMany({
-          where: { createdById: me, status: QuizStatus.SCHEDULED, scheduledStartAt: { gte: now } },
-          orderBy: { scheduledStartAt: 'asc' },
-          take: 5,
-          select: quizCardSelect,
-        }),
-      ]);
-
-    return ok({
-      welcome,
-      stats: {
-        questionsCreated,
-        quizByStatus: toStatusCounts(quizStatusGroups),
-      },
-      ongoingQuizzes,
-      upcomingQuizzes,
-    });
-  }
-
-  // STUDENT - hanya data pribadi siswa.
-  const me = auth.user.id;
-  const [joinedQuizzes, scoreAgg, violationAgg, upcomingQuizzes, recentResults] =
-    await prisma.$transaction([
-      prisma.quizParticipant.count({ where: { studentId: me } }),
+  if (auth.user.role === RoleName.STUDENT) {
+    const participantWhere = { userId: auth.user.id };
+    const [upcoming, ongoing, submitted, scores] = await prisma.$transaction([
+      prisma.quizParticipant.count({ where: { ...participantWhere, status: 'invited' } }),
+      prisma.quizParticipant.count({ where: { ...participantWhere, status: { in: ['joined', 'in_progress'] } } }),
+      prisma.quizParticipant.count({ where: { ...participantWhere, status: { in: ['submitted', 'timed_out'] } } }),
       prisma.quizParticipant.aggregate({
-        where: { studentId: me, status: ParticipantStatus.SUBMITTED },
+        where: { ...participantWhere, score: { not: null } },
         _avg: { score: true },
       }),
-      prisma.quizParticipant.aggregate({
-        where: { studentId: me },
-        _sum: { totalViolations: true },
-      }),
-      // Quiz terjadwal untuk kelas yang diikuti siswa.
-      prisma.quiz.findMany({
-        where: {
-          status: QuizStatus.SCHEDULED,
-          scheduledStartAt: { gte: now },
-          targets: { some: { classroom: { enrollments: { some: { studentId: me } } } } },
-        },
-        orderBy: { scheduledStartAt: 'asc' },
-        take: 5,
-        select: quizCardSelect,
-      }),
-      prisma.quizParticipant.findMany({
-        where: { studentId: me, status: ParticipantStatus.SUBMITTED },
-        orderBy: { submittedAt: 'desc' },
-        take: 5,
-        select: {
-          id: true,
-          score: true,
-          correctCount: true,
-          wrongCount: true,
-          submittedAt: true,
-          quiz: { select: { id: true, title: true, passingScore: true } },
-        },
-      }),
     ]);
 
+    const quizzes = await prisma.quizParticipant.findMany({
+      where: { ...participantWhere, quiz: { OR: [ongoingWhere, upcomingWhere] } },
+      select: { quiz: { select: QUIZ_RINGKAS_SELECT } },
+    });
+
+    return ok({
+      role: auth.user.role,
+      cards: [
+        { key: 'upcoming', label: 'Ujian mendatang', value: upcoming },
+        { key: 'active', label: 'Sedang berjalan', value: ongoing },
+        { key: 'done', label: 'Sudah dikerjakan', value: submitted },
+        {
+          key: 'average',
+          label: 'Rata-rata nilai',
+          value: scores._avg.score ? Math.round(Number(scores._avg.score) * 100) / 100 : 0,
+        },
+      ],
+      ongoing: quizzes.map((entry) => toRingkas(entry.quiz)),
+      upcoming: [],
+    });
+  }
+
+  const scopeWhere: Prisma.QuizWhereInput =
+    auth.user.role === RoleName.TEACHER ? { createdBy: auth.user.id } : {};
+
+  const [userCounts, classCount, questionCount, quizByStatus, quizLists] = await Promise.all([
+    prisma.user.groupBy({
+      by: ['roleId'],
+      _count: true,
+      where: { status: 'active' },
+      orderBy: { roleId: 'asc' },
+    }) as unknown as Promise<Array<{ roleId: number; _count: number }>>,
+    prisma.class.count({ where: { status: 'active' } }),
+    prisma.question.count(),
+    prisma.quiz.groupBy({
+      by: ['status'],
+      _count: true,
+      where: scopeWhere,
+      orderBy: { status: 'asc' },
+    }) as unknown as Promise<Array<{ status: string; _count: number }>>,
+    prisma.$transaction([
+      prisma.quiz.findMany({
+        where: { ...scopeWhere, ...ongoingWhere },
+        select: QUIZ_RINGKAS_SELECT,
+        orderBy: { scheduledStartAt: 'asc' },
+        take: 5,
+      }),
+      prisma.quiz.findMany({
+        where: { ...scopeWhere, ...upcomingWhere },
+        select: QUIZ_RINGKAS_SELECT,
+        orderBy: { scheduledStartAt: 'asc' },
+        take: 5,
+      }),
+    ]),
+  ]);
+  const [ongoing, upcoming] = quizLists;
+
+  const statusCount = (status: string) =>
+    quizByStatus.find((row) => row.status === status)?._count ?? 0;
+
+  if (auth.user.role === RoleName.TEACHER) {
+    return ok({
+      role: auth.user.role,
+      cards: [
+        { key: 'quizzes', label: 'Total quiz saya', value: quizByStatus.reduce((sum, row) => sum + (row._count), 0) },
+        { key: 'ongoing', label: 'Sedang berlangsung', value: statusCount('ongoing') },
+        { key: 'scheduled', label: 'Terjadwal', value: statusCount('scheduled') },
+        { key: 'completed', label: 'Selesai', value: statusCount('completed') },
+      ],
+      ongoing: ongoing.map(toRingkas),
+      upcoming: upcoming.map(toRingkas),
+    });
+  }
+
+  // Admin: hitung pengguna aktif per role lewat tabel roles.
+  const roles = await prisma.role.findMany({ select: { id: true, name: true } });
+  const countByRole = (name: string) =>
+    userCounts.find((row) => row.roleId === roles.find((role) => role.name === name)?.id)?._count ?? 0;
+
   return ok({
-    welcome,
-    stats: {
-      joinedQuizzes,
-      // score adalah Decimal; dikonversi ke number agar ringkas di sisi klien.
-      averageScore: scoreAgg._avg.score ? Number(scoreAgg._avg.score) : 0,
-      totalViolations: violationAgg._sum.totalViolations ?? 0,
-    },
-    upcomingQuizzes,
-    recentResults: recentResults.map(({ score, ...rest }) => ({ ...rest, score: Number(score) })),
+    role: auth.user.role,
+    cards: [
+      { key: 'students', label: 'Siswa aktif', value: countByRole(RoleName.STUDENT) },
+      { key: 'teachers', label: 'Guru aktif', value: countByRole(RoleName.TEACHER) },
+      { key: 'classes', label: 'Kelas aktif', value: classCount },
+      { key: 'questions', label: 'Bank soal', value: questionCount },
+      { key: 'ongoing', label: 'Ujian berlangsung', value: statusCount('ongoing') },
+    ],
+    ongoing: ongoing.map(toRingkas),
+    upcoming: upcoming.map(toRingkas),
   });
 });

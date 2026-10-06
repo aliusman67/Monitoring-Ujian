@@ -1,87 +1,103 @@
-# ERD basis data monitoring ujian
+# ERD basis data monitoring ujian (skema DBML, migrasi 2026-10)
 
-Sumber kebenaran skema ada di `prisma/schema.prisma`. Dokumen ini menjelaskan relasi dan keputusan desainnya.
+Sumber kebenaran skema ada di `prisma/schema.prisma` (baseline migration
+`20261006171054_baseline`). Dokumen ini menjelaskan relasi dan keputusan desainnya.
 
 ## Diagram
 
 ```mermaid
 erDiagram
+    roles ||--o{ users : "role"
+    users ||--o| siswa : "profil siswa"
+    users ||--o| guru : "profil guru"
     users ||--o{ sessions : "login web"
-    users ||--o{ refresh_tokens : "login mobile/API"
+    users ||--o{ auth_sessions : "login mobile/API"
     users ||--o{ password_reset_tokens : "reset"
-    users ||--o{ class_enrollments : "siswa terdaftar"
-    users ||--o{ classrooms : "wali kelas"
-    users ||--o{ questions : "membuat"
+    users ||--o{ question_groups : "membuat"
     users ||--o{ quizzes : "membuat"
     users ||--o{ quiz_participants : "mengikuti"
+
+    academic_years ||--o{ classes : "tahun ajaran"
+    classes ||--o{ student_classes : "anggota"
+    siswa ||--o{ student_classes : "riwayat kelas"
+    siswa ||--o{ quiz_targets : "target individu"
+    classes ||--o{ quiz_targets : "target kelas"
+    classes ||--o{ quiz_participants : "snapshot kelas"
+
+    question_groups ||--o{ questions : "bank soal"
+    questions ||--o{ question_options : "opsi"
+    questions ||--o{ quiz_questions : "sumber snapshot"
+
+    quizzes ||--o{ quiz_questions : "snapshot soal"
+    quizzes ||--o{ quiz_targets : "target"
+    quizzes ||--o{ quiz_participants : "peserta"
+    quizzes ||--o{ violations : "pelanggaran"
+
+    quiz_questions ||--o{ quiz_question_options : "snapshot opsi"
+    quiz_questions ||--o{ quiz_answers : "dijawab"
+    quiz_question_options ||--o{ quiz_answers : "opsi dipilih"
+    quiz_participants ||--o{ quiz_answers : "mengisi"
+    quiz_participants ||--o{ violations : "memicu"
+    violation_types ||--o{ violations : "jenis"
+
     users ||--o{ import_jobs : "mengimpor"
     users ||--o{ audit_logs : "aktor"
-
-    classrooms ||--o{ class_enrollments : "berisi"
-    classrooms ||--o{ quiz_targets : "jadi target"
-
-    subjects ||--o{ questions : "mengelompokkan"
-    subjects ||--o{ quizzes : "mengelompokkan"
-
-    questions ||--o{ question_options : "punya opsi"
-    questions ||--o{ quiz_questions : "dipakai di"
-    questions ||--o{ answers : "dijawab"
-
-    quizzes ||--o{ quiz_questions : "memuat"
-    quizzes ||--o{ quiz_targets : "ditujukan ke"
-    quizzes ||--o{ quiz_participants : "diikuti"
-
-    quiz_questions ||--o{ answers : "jawaban"
-    question_options ||--o{ answers : "opsi dipilih"
-
-    quiz_participants ||--o{ answers : "mengisi"
-    quiz_participants ||--o{ violation_logs : "memicu"
 ```
 
 ## Tabel inti
 
 | Tabel | Peran |
 |---|---|
-| `users` | Satu tabel untuk ADMIN, TEACHER, STUDENT; dibedakan kolom `role`. NIS khusus siswa, NIP khusus guru/admin. |
-| `sessions` | Auth jalur web. Token opaque, state di server sehingga bisa dicabut seketika. |
-| `refresh_tokens` | Auth jalur API/mobile. Rotasi dengan `replaced_by_id` untuk mendeteksi token dipakai ulang. |
-| `password_reset_tokens` | Token reset sekali pakai, hanya disimpan sebagai hash. |
-| `classrooms` + `class_enrollments` | Kelas per tahun ajaran; relasi many-to-many agar siswa dapat pindah kelas antar tahun. |
-| `subjects` | Mata pelajaran. |
-| `questions` + `question_options` | Bank soal. Opsi terpisah agar jumlah pilihan fleksibel dan jawaban dapat direferensikan dari `answers`. |
-| `quizzes` | Konfigurasi ujian: jadwal, durasi, maks pelanggaran, acak soal, KKM, kode join. |
-| `quiz_questions` | Susunan soal per quiz; menyimpan `order_index` dan `points` yang menimpa bobot bawaan soal. |
-| `quiz_targets` | Kelas yang menjadi peserta; dasar validasi bentrok jadwal. |
-| `quiz_participants` | Satu baris per siswa per quiz. Menyimpan status, deadline individual, hasil, dan agregat pelanggaran. |
-| `answers` | Jawaban per soal per peserta; sudah dinilai saat disimpan. |
-| `violation_logs` | Catatan pelanggaran mentah beserta metadata deteksi. |
-| `import_jobs` | Riwayat import CSV/Excel beserta rincian baris gagal. |
-| `audit_logs` | Jejak aksi sensitif: login, nonaktifkan user, start/end quiz, kick, export. |
+| `roles` + `users` | Role menjadi data (`admin`, `guru`, `siswa`), bukan enum. `users` menyimpan autentikasi (`username` unik, `email` unik opsional, `password_hash`, `status`); penonaktifan = `status inactive` + `deactivated_at`. |
+| `siswa` / `guru` | Profil per role dengan `nis` / `nip` unik; riwayat kelas siswa hanya lewat `student_classes`. |
+| `sessions` | Auth jalur web (cookie, server-side, CSRF double-submit). Dipertahankan di luar DBML. |
+| `auth_sessions` | Auth jalur mobile/API: hash refresh token + `device_id`. Rotasi memakai `replaced_by_id`; pemakaian token yang sudah dicabut = indikasi pencurian -> seluruh sesi user dicabut. |
+| `academic_years` + `classes` + `student_classes` | Kelas per tahun ajaran; maksimal satu tahun ajaran aktif dijaga partial unique index `academic_years_single_active`. |
+| `question_groups` + `questions` + `question_options` | Bank soal. Tipe hanya `multiple_choice` & `essay`. Group diarsipkan lewat `status`, penghapusan hanya untuk group kosong (FK RESTRICT). |
+| `quizzes` | Konfigurasi ujian: jendela `scheduled_start_at`/`scheduled_end_at` (sekaligus deadline pengerjaan — tidak ada durasi per peserta), `max_violations`, acak soal/opsi, `passing_score`, `show_result_to_student`. |
+| `quiz_targets` | Target publish: per baris tepat satu dari `class_id` / `student_id` (validasi XOR di aplikasi; NULL distinct pada unique index Postgres). |
+| `quiz_questions` + `quiz_question_options` | **Snapshot** soal & opsi yang disalin dari bank soal saat publish; tidak berubah setelahnya, sehingga edit bank soal tidak memengaruhi ujian berjalan/riwayat. `source_question_id` merujuk `questions.id` (SET NULL bila sumber dihapus). |
+| `quiz_participants` | Satu baris per siswa per quiz, dimaterialisasi saat publish dengan snapshot `class_id`. Status: `invited, joined, in_progress, submitted, timed_out, kicked, terminated, absent`. `violation_count` & `last_violation_at` didenormalisasi untuk live monitoring; `score` Decimal(5,2) 0-100, NULL sampai ada nilai tergraded. |
+| `quiz_answers` | Baris dibuat saat attempt dimulai (satu per soal): `position` = urutan soal yang diterima peserta, `option_order` = urutan opsi acaknya (JSON). Autosave = UPDATE baris ini. `answer_text` menampung jawaban esai; `is_correct`/`points_awarded` esai NULL sampai dinilai guru. |
+| `violation_types` + `violations` | Lookup jenis pelanggaran (code/label/category) + catatan kejadian. `client_event_id` unik per peserta = idempotensi event klien; severity/durasi/screenshot dilipat ke `metadata`; `action` = `warning` atau `terminated` (pelanggaran pemicu auto-terminate). |
+| `import_jobs` / `audit_logs` | Tabel operasional di luar DBML, dipertahankan dengan id integer. |
 
 ## Keputusan desain yang perlu diketahui
 
-**Satu tabel `users`, bukan tabel terpisah per role.** Ketiga role berbagi alur auth, reset password, dan audit yang sama. Memisahkannya akan menduplikasi semua itu. Perbedaan field ditangani lewat kolom opsional (`nis`, `nip`) yang divalidasi di layer aplikasi sesuai role.
+**Snapshot soal, bukan referensi hidup.** `quiz_questions` menyalin konten/tipe/bobot
+saat publish. Konsekuensi: bank soal bebas diedit kapan pun; riwayat ujian kekal;
+`answers` tidak lagi butuh FK ke bank soal.
 
-**Penghapusan pengguna adalah penonaktifan.** `isActive = false` plus pencabutan session. Menghapus baris `users` akan merusak jejak hasil ujian dan audit yang merujuk padanya.
+**Urutan soal & opsi per peserta disimpan di `quiz_answers`.** `position` dan
+`option_order` dikunci saat attempt dimulai, sehingga reload tidak mengacak ulang
+dan guru tetap bisa merekonstruksi apa yang dilihat peserta.
 
-**`total_violations` dan `last_violation_at` didenormalisasi di `quiz_participants`.** Live monitoring di-poll berulang kali selama ujian; menghitung ulang agregat dari `violation_logs` pada setiap polling akan membebani database secara tidak perlu. Nilai mentahnya tetap ada di `violation_logs` untuk audit.
+**Deadline global, bukan per peserta.** Jendela `scheduled_end_at` quiz adalah
+batas semua peserta; yang masih `in_progress` saat lewat diubah `timed_out` dan
+yang tidak pernah join menjadi `absent` (route `end` + sweep berkala).
 
-**`deadline_at` disimpan per peserta, bukan satu waktu global per quiz.** Siswa yang bergabung terlambat tetap mendapat durasi penuh, selama tidak melewati `scheduled_end_at` quiz.
+**Skor disimpan denormal (`score`), agregat lain dihitung on-the-fly.**
+Leaderboard/export butuh sort by score; `raw_points` dkk. dihapus dan dihitung
+lewat satu `groupBy` per quiz (pola batch yang sama dengan sweep timeout).
 
-**`question_order` disimpan sebagai array di `quiz_participants`.** Saat opsi acak soal aktif, urutan dikunci sekali saat peserta mulai, sehingga memuat ulang halaman tidak mengacak ulang soal.
+**Penilaian esai manual.** Autosave esai hanya menyimpan `answer_text`; guru
+menilai lewat `PATCH /api/quizzes/{id}/grading/answers/{answerId}` yang
+meng-clamp poin ke bobot soal dan menghitung ulang skor peserta dalam transaksi
+yang sama.
 
-**Skor disimpan sebagai `Decimal(6,2)` yang diskalakan ke 0–100.** Bobot total tiap quiz berbeda; skala tetap membuat leaderboard dan rata-rata antar quiz sebanding. Nilai mentahnya tetap ada di `raw_points` / `max_points`.
+**Hard delete bukan operasi aplikasi.** Peserta/quiz/creator saling mengunci
+lewat FK RESTRICT agar jejak ujian permanen; "hapus" pengguna = nonaktif,
+"hapus" quiz terpublish = `cancelled`. Group soal hanya bisa dihapus bila kosong.
 
-**`answers` punya FK ke `quiz_questions` sekaligus `questions`.** FK ke `quiz_questions` menjaga keunikan satu jawaban per soal per peserta dan membawa bobot yang berlaku; FK ke `questions` mempermudah pelaporan lintas quiz.
+**Id integer autoincrement; bigint untuk tabel bervolume tinggi** (`quiz_answers`,
+`violations`). JWT `sub` = string dari id integer; respons JSON men-serialize
+BigInt/Decimal menjadi number lewat `serializePayload` di `src/lib/http.ts`.
 
 ## Indeks
 
-Indeks dipasang pada kolom yang dipakai untuk filter dan pengurutan di jalur panas:
-
-- `quiz_participants(quiz_id, status)` — tabel live monitoring dan waiting room.
-- `quiz_participants(quiz_id, score)` — leaderboard.
-- `violation_logs(participant_id, detected_at)` — linimasa pelanggaran.
-- `violation_logs(participant_id, type)` — agregasi per kategori.
-- `quizzes(status, scheduled_start_at)` — daftar quiz dan pengecekan bentrok jadwal.
-- `users(role, is_active)` dan `users(full_name)` — daftar dan pencarian pengguna.
-- `sessions(expires_at)` — pembersihan session kedaluwarsa.
+- `quiz_participants(quiz_id, user_id)` unique; `(quiz_id, status)`, `(quiz_id, class_id)`, `user_id`, `class_id` — waiting room, monitor, leaderboard.
+- `quiz_answers(quiz_participant_id, quiz_question_id)` unique; `(quiz_participant_id, position)` — runner siswa.
+- `violations(quiz_participant_id, client_event_id)` unique (idempotensi); `(quiz_participant_id, occurred_at)` — linimasa.
+- `quizzes(status, scheduled_start_at)` — daftar & pengecekan bentrok jadwal.
+- `auth_sessions(user_id, revoked_at)`, `(expires_at)` — pembersihan sesi.
+- `academic_years(is_active) WHERE is_active` (partial unique, raw SQL di baseline) — satu tahun ajaran aktif.

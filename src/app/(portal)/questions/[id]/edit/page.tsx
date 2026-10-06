@@ -1,0 +1,73 @@
+'use client';
+
+/** Edit Soal (Figma 5:3799) — memakai QuestionEditor mode edit. */
+
+import { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useParams, useRouter } from 'next/navigation';
+import { EmptyState } from '@/components/ui/EmptyState';
+import { PageHeader } from '@/components/quiz/PageHeader';
+import { QuestionEditor } from '@/components/questions/QuestionEditor';
+import type { QuestionGroup } from '@/components/questions/types';
+import { api } from '@/lib/api-client';
+
+export default function EditQuestionPage() {
+  const router = useRouter();
+  const params = useParams<{ id: string }>();
+  const questionId = Number(params?.id);
+  const [groups, setGroups] = useState<QuestionGroup[]>([]);
+  const [groupsError, setGroupsError] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const { data } = await api.get<QuestionGroup[]>('/api/question-groups', {
+          page: 1,
+          perPage: 100,
+        });
+        if (!cancelled) setGroups(Array.isArray(data) ? data : []);
+      } catch {
+        if (!cancelled) setGroupsError(true);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  if (!Number.isFinite(questionId)) {
+    return (
+      <div className="p-6 lg:p-8">
+        <EmptyState title="Soal tidak ditemukan" description="Tautan tidak valid." />
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-6 p-6 lg:p-8">
+      <PageHeader
+        title="Edit Soal"
+        description={
+          <Link href="/questions" className="hover:underline">
+            Manajemen Soal
+          </Link>
+        }
+      />
+      {groupsError ? (
+        <EmptyState
+          title="Kategori belum dapat dimuat"
+          description="Gagal memuat daftar kategori / mapel. Muat ulang halaman untuk mencoba lagi."
+        />
+      ) : (
+        <QuestionEditor
+          mode="edit"
+          questionId={questionId}
+          groups={groups}
+          onSaved={() => router.push('/questions')}
+          onCancel={() => router.push('/questions')}
+        />
+      )}
+    </div>
+  );
+}

@@ -1,14 +1,17 @@
 import { SignJWT, jwtVerify, type JWTPayload } from 'jose';
-import type { Role } from '@prisma/client';
 import { env } from './env';
 
 const ISSUER = 'exam-monitoring-api';
 const AUDIENCE = 'exam-monitoring-client';
 
+/**
+ * `sub` selalu string berisi id integer user (standar JWT mengharuskan string).
+ * `role` membawa nama role dari tabel roles ("admin" | "guru" | "siswa").
+ */
 export interface AccessTokenClaims extends JWTPayload {
   sub: string;
-  role: Role;
-  email: string;
+  role: string;
+  username: string;
   name: string;
   /** Penanda jalur auth, agar bisa dibedakan dari session cookie saat audit. */
   typ: 'access';
@@ -16,7 +19,7 @@ export interface AccessTokenClaims extends JWTPayload {
 
 export interface RefreshTokenClaims extends JWTPayload {
   sub: string;
-  /** id baris RefreshToken di database, untuk rotasi & pencabutan. */
+  /** id baris AuthSession di database, untuk rotasi & pencabutan. */
   jti: string;
   typ: 'refresh';
 }
@@ -26,19 +29,19 @@ function secret(value: string) {
 }
 
 export async function signAccessToken(payload: {
-  userId: string;
-  role: Role;
-  email: string;
+  userId: number;
+  role: string;
+  username: string;
   name: string;
 }): Promise<string> {
   return new SignJWT({
     role: payload.role,
-    email: payload.email,
+    username: payload.username,
     name: payload.name,
     typ: 'access',
   })
     .setProtectedHeader({ alg: 'HS256' })
-    .setSubject(payload.userId)
+    .setSubject(String(payload.userId))
     .setIssuer(ISSUER)
     .setAudience(AUDIENCE)
     .setIssuedAt()
@@ -46,10 +49,10 @@ export async function signAccessToken(payload: {
     .sign(secret(env.accessSecret));
 }
 
-export async function signRefreshToken(payload: { userId: string; tokenId: string }): Promise<string> {
+export async function signRefreshToken(payload: { userId: number; tokenId: string }): Promise<string> {
   return new SignJWT({ typ: 'refresh' })
     .setProtectedHeader({ alg: 'HS256' })
-    .setSubject(payload.userId)
+    .setSubject(String(payload.userId))
     .setJti(payload.tokenId)
     .setIssuer(ISSUER)
     .setAudience(AUDIENCE)
