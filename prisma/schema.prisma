@@ -1,6 +1,11 @@
 // =============================================================================
-// Exam Monitoring API - Prisma schema (PostgreSQL)
-// Dokumentasi relasi lengkap ada di docs/ERD.md
+// Monitoring Ujian - Prisma schema (PostgreSQL)
+// Mengikuti desain DBML; dokumentasi relasi ada di docs/ERD.md.
+//
+// CATATAN MIGRASI: baseline migration memuat partial unique index yang tidak
+// bisa diekspresikan Prisma — jangan di-drop oleh `migrate dev` berikutnya:
+//   CREATE UNIQUE INDEX academic_years_single_active
+//     ON academic_years (is_active) WHERE is_active;
 // =============================================================================
 
 generator client {
@@ -13,152 +18,127 @@ datasource db {
 }
 
 // ----------------------------------------------------------------------------
-// Enums
+// Enums (nilai lowercase persis DBML)
 // ----------------------------------------------------------------------------
 
-enum Role {
-  ADMIN
-  TEACHER
-  STUDENT
+enum UserStatus {
+  active
+  inactive
+}
+
+enum ClassStatus {
+  active
+  inactive
+}
+
+enum QuestionStatus {
+  active
+  archived
 }
 
 enum QuestionType {
-  MULTIPLE_CHOICE // satu jawaban benar
-  MULTIPLE_ANSWER // lebih dari satu jawaban benar
-  TRUE_FALSE
-  SHORT_ANSWER // dinilai dengan pencocokan teks
-}
-
-enum Difficulty {
-  EASY
-  MEDIUM
-  HARD
+  multiple_choice
+  essay
 }
 
 enum QuizStatus {
-  DRAFT
-  SCHEDULED
-  ONGOING
-  COMPLETED
-  CANCELLED
+  draft
+  scheduled
+  ongoing
+  completed
+  cancelled
 }
 
 enum ParticipantStatus {
-  INVITED // terdaftar sebagai target, belum join
-  JOINED // sudah di waiting room
-  IN_PROGRESS // quiz sudah dimulai, sedang mengerjakan
-  SUBMITTED // selesai mengerjakan
-  KICKED // dikeluarkan manual oleh guru/admin
-  DISQUALIFIED // otomatis karena melewati maxViolations
-  ABANDONED // tidak submit sampai waktu habis
+  invited
+  joined
+  in_progress
+  submitted
+  timed_out
+  kicked
+  terminated
+  absent
 }
 
-enum ViolationType {
-  // Kategori: fokus halaman (web)
-  TAB_SWITCH
-  WINDOW_BLUR
-  // Kategori: fokus aplikasi (mobile — klien siswa Android/iOS)
-  APP_BACKGROUND // pindah aplikasi / home / app switcher
-  SPLIT_SCREEN // mode layar terbagi aktif
-  NOTIFICATION_SHADE // papan notifikasi dibuka
-  LOCK_SCREEN // layar dikunci di tengah sesi
-  INCOMING_CALL // panggilan masuk saat pengerjaan
-  // Kategori: navigasi & fullscreen
-  FULLSCREEN_EXIT
-  PAGE_RELOAD
-  PAGE_LEAVE_ATTEMPT
-  // Kategori: input & developer tools (web)
-  COPY_ATTEMPT
-  PASTE_ATTEMPT
-  RIGHT_CLICK
-  DEVTOOLS_OPEN
-  PRINT_SCREEN
-  // Kategori: proctoring kamera
-  FACE_NOT_DETECTED
-  MULTIPLE_FACES
-  CAMERA_BLOCKED
-  PERMISSION_REVOKED // izin kamera dicabut saat sesi (mobile)
-  // Kategori: lain-lain & integritas perangkat (mobile)
-  SCREENSHOT_TAKEN // iOS screenshot notif / Android MediaStore listener
-  SCREEN_RECORDING // MediaProjection / ReplayKit aktif
-  USB_DEBUGGING // ADB / developer mode menyala
-  ROOT_OR_JAILBREAK
-  EMULATOR_DETECTED
-  NETWORK_DISCONNECT
-  OTHER
-}
-
-enum ViolationSeverity {
-  LOW
-  MEDIUM
-  HIGH
+enum ViolationsStatus {
+  warning
+  terminated
 }
 
 enum ImportType {
-  USERS
-  QUESTIONS
+  users
+  questions
 }
 
 enum ImportStatus {
-  PENDING
-  PROCESSING
-  COMPLETED
-  FAILED
+  pending
+  processing
+  completed
+  failed
 }
 
 // ----------------------------------------------------------------------------
 // Auth & pengguna
 // ----------------------------------------------------------------------------
 
-model User {
-  id           String  @id @default(uuid()) @db.Uuid
-  email        String  @unique @db.VarChar(255)
-  passwordHash String  @map("password_hash") @db.VarChar(255)
-  fullName     String  @map("full_name") @db.VarChar(150)
-  role         Role
-  /// NIS untuk siswa (unik, null untuk admin/guru)
-  nis          String? @unique @db.VarChar(30)
-  /// NIP untuk guru/admin (unik, null untuk siswa)
-  nip          String? @unique @db.VarChar(30)
-  phone        String? @db.VarChar(30)
-  avatarUrl    String? @map("avatar_url") @db.VarChar(500)
-  gender       String? @db.VarChar(10)
+model Role {
+  id   Int    @id @default(autoincrement())
+  name String @unique @db.VarChar(100) // admin | guru | siswa
 
-  /// Soft delete: "Delete (Admin)" = nonaktifkan pengguna
-  isActive      Boolean   @default(true) @map("is_active")
-  deactivatedAt DateTime? @map("deactivated_at") @db.Timestamptz(3)
-  lastLoginAt   DateTime? @map("last_login_at") @db.Timestamptz(3)
-  mustChangePw  Boolean   @default(false) @map("must_change_password")
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  users User[]
+
+  @@map("roles")
+}
+
+/// Data autentikasi. Profil khusus siswa/guru dipisah ke tabel masing-masing.
+/// Kolom di luar DBML (avatar/phone/gender/last_login_at/must_change_password/
+/// deactivated_at) dipertahankan untuk kebutuhan UI & operasional.
+model User {
+  id           Int        @id @default(autoincrement())
+  roleId       Int        @map("role_id")
+  name         String     @db.VarChar(150)
+  username     String     @unique @db.VarChar(100)
+  email        String?    @unique @db.VarChar(255)
+  passwordHash String     @map("password_hash") @db.VarChar(255)
+  status       UserStatus @default(active)
+
+  avatarUrl        String?    @map("avatar_url") @db.VarChar(500)
+  phone            String?    @db.VarChar(30)
+  gender           String?    @db.VarChar(10)
+  lastLoginAt      DateTime?  @map("last_login_at") @db.Timestamptz(3)
+  mustChangePw     Boolean    @default(false) @map("must_change_password")
+  /// Waktu penonaktifan (soft delete = status inactive)
+  deactivatedAt    DateTime?  @map("deactivated_at") @db.Timestamptz(3)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  // Relasi
-  enrollments         ClassEnrollment[]
-  homeroomClasses     Classroom[]         @relation("HomeroomTeacher")
-  createdQuestions    Question[]          @relation("QuestionAuthor")
-  createdQuizzes      Quiz[]              @relation("QuizAuthor")
-  participations      QuizParticipant[]   @relation("ParticipantStudent")
-  kickedParticipants  QuizParticipant[]   @relation("ParticipantKickedBy")
-  sessions            Session[]
-  refreshTokens       RefreshToken[]
-  passwordResets      PasswordResetToken[]
-  auditLogs           AuditLog[]
-  importJobs          ImportJob[]
+  role              Role                 @relation(fields: [roleId], references: [id], onDelete: Restrict)
+  siswa             Siswa?
+  guru              Guru?
+  sessions          Session[]
+  authSessions      AuthSession[]
+  passwordResets    PasswordResetToken[]
+  createdGroups     QuestionGroup[]      @relation("QuestionGroupCreator")
+  createdQuizzes    Quiz[]               @relation("QuizCreator")
+  participations    QuizParticipant[]    @relation("ParticipantUser")
+  kickedParticipants QuizParticipant[]   @relation("ParticipantKickedBy")
+  auditLogs         AuditLog[]           @relation("AuditActor")
+  importJobs        ImportJob[]          @relation("ImportCreator")
 
-  @@index([role, isActive])
-  @@index([fullName])
+  @@index([roleId, status])
+  @@index([name])
   @@map("users")
 }
 
-/// Auth jalur-1: session berbasis cookie untuk aplikasi web (login & manajemen user).
-/// Server-side session store, sehingga logout/kick benar-benar mencabut akses.
+/// Auth jalur web: session cookie server-side (di luar DBML, dipertahankan).
 model Session {
   id             String    @id @default(uuid()) @db.Uuid
-  userId         String    @map("user_id") @db.Uuid
+  userId         Int       @map("user_id")
   /// SHA-256 dari session token di cookie; nilai mentah tidak pernah disimpan
   tokenHash      String    @unique @map("token_hash") @db.VarChar(128)
-  /// Token CSRF double-submit yang dipasangkan dengan session ini
   csrfTokenHash  String    @map("csrf_token_hash") @db.VarChar(128)
   expiresAt      DateTime  @map("expires_at") @db.Timestamptz(3)
   revokedAt      DateTime? @map("revoked_at") @db.Timestamptz(3)
@@ -174,32 +154,38 @@ model Session {
   @@map("sessions")
 }
 
-/// Auth jalur-2: refresh token JWT untuk klien API/mobile (rotasi + deteksi reuse).
-model RefreshToken {
-  id         String    @id @default(uuid()) @db.Uuid
-  userId     String    @map("user_id") @db.Uuid
-  /// SHA-256 dari refresh token, token mentah tidak pernah disimpan
-  tokenHash  String    @unique @map("token_hash") @db.VarChar(128)
-  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
-  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
-  /// Diisi saat rotasi; jika token lama dipakai ulang -> indikasi pencurian token
-  replacedById String? @map("replaced_by_id") @db.Uuid
-  userAgent  String?   @map("user_agent") @db.VarChar(500)
-  ipAddress  String?   @map("ip_address") @db.VarChar(64)
-  /// Identitas device untuk klien mobile
-  deviceId   String?   @map("device_id") @db.VarChar(128)
-  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+/// Auth jalur mobile/API: refresh token (DBML auth_sessions).
+/// replaced_by_id + user_agent + ip_address = tambahan di luar DBML untuk
+/// mempertahankan rotasi token & deteksi reuse dari desain lama.
+model AuthSession {
+  id               Int       @id @default(autoincrement())
+  userId           Int       @map("user_id")
+  refreshTokenHash String    @unique @map("refresh_token_hash") @db.VarChar(255)
+  deviceId         String?   @map("device_id") @db.VarChar(255)
+  /// Satu baris hanya boleh digantikan satu baris baru (rotasi).
+  replacedById     Int?      @unique @map("replaced_by_id")
+  userAgent        String?   @map("user_agent") @db.VarChar(500)
+  ipAddress        String?   @map("ip_address") @db.VarChar(64)
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  replacedBy AuthSession? @relation("AuthSessionReplacement", fields: [replacedById], references: [id], onDelete: SetNull)
+  replacement AuthSession? @relation("AuthSessionReplacement")
 
   @@index([userId, revokedAt])
-  @@map("refresh_tokens")
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("auth_sessions")
 }
 
 model PasswordResetToken {
-  id        String    @id @default(uuid()) @db.Uuid
-  userId    String    @map("user_id") @db.Uuid
-  tokenHash String    @unique @map("token_hash") @db.VarChar(128)
+  id        Int       @id @default(autoincrement())
+  userId    Int       @map("user_id")
+  tokenHash String    @unique @map("token_hash") @db.VarChar(255)
   expiresAt DateTime  @map("expires_at") @db.Timestamptz(3)
   usedAt    DateTime? @map("used_at") @db.Timestamptz(3)
   createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
@@ -207,111 +193,147 @@ model PasswordResetToken {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
   @@map("password_reset_tokens")
+}
+
+/// Profil siswa (autentikasi tetap di users)
+model Siswa {
+  id     Int    @id @default(autoincrement())
+  userId Int    @unique @map("user_id")
+  nis    String @unique @db.VarChar(50)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user           User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  studentClasses StudentClass[]
+  quizTargets    QuizTarget[]
+
+  @@map("siswa")
+}
+
+/// Profil guru (autentikasi tetap di users)
+model Guru {
+  id     Int    @id @default(autoincrement())
+  userId Int    @unique @map("user_id")
+  nip    String @unique @db.VarChar(50)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("guru")
 }
 
 // ----------------------------------------------------------------------------
 // Master data akademik
 // ----------------------------------------------------------------------------
 
-model Classroom {
-  id           String  @id @default(uuid()) @db.Uuid
-  name         String  @db.VarChar(50) // contoh: "7A"
-  gradeLevel   Int     @map("grade_level") // 7, 8, 9
-  academicYear String  @map("academic_year") @db.VarChar(20) // "2025/2026"
-  homeroomId   String? @map("homeroom_teacher_id") @db.Uuid
-  isActive     Boolean @default(true) @map("is_active")
+/// Contoh name: "2025/2026". Hanya satu tahun ajaran aktif pada satu waktu —
+/// dijaga partial unique index academic_years_single_active (lihat header).
+model AcademicYear {
+  id       Int     @id @default(autoincrement())
+  name     String  @unique @db.VarChar(20)
+  isActive Boolean @default(false) @map("is_active")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  homeroomTeacher User?             @relation("HomeroomTeacher", fields: [homeroomId], references: [id], onDelete: SetNull)
-  enrollments     ClassEnrollment[]
-  quizTargets     QuizTarget[]
+  classes Class[]
 
-  @@unique([name, academicYear])
-  @@index([gradeLevel, academicYear])
-  @@map("classrooms")
+  @@map("academic_years")
 }
 
-model ClassEnrollment {
-  id          String   @id @default(uuid()) @db.Uuid
-  studentId   String   @map("student_id") @db.Uuid
-  classroomId String   @map("classroom_id") @db.Uuid
-  createdAt   DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+model Class {
+  id             Int         @id @default(autoincrement())
+  academicYearId Int         @map("academic_year_id")
+  name           String      @db.VarChar(100)
+  status         ClassStatus @default(active)
 
-  student   User      @relation(fields: [studentId], references: [id], onDelete: Cascade)
-  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
-
-  @@unique([studentId, classroomId])
-  @@index([classroomId])
-  @@map("class_enrollments")
-}
-
-model Subject {
-  id        String   @id @default(uuid()) @db.Uuid
-  code      String   @unique @db.VarChar(20) // "MTK", "IPA"
-  name      String   @db.VarChar(100)
-  isActive  Boolean  @default(true) @map("is_active")
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  questions Question[]
-  quizzes   Quiz[]
+  academicYear   AcademicYear    @relation(fields: [academicYearId], references: [id], onDelete: Restrict)
+  studentClasses StudentClass[]
+  quizTargets    QuizTarget[]
+  participants   QuizParticipant[]
 
-  @@map("subjects")
+  @@unique([academicYearId, name])
+  @@map("classes")
+}
+
+/// Riwayat kelas siswa per tahun ajaran (siswa tidak menyimpan class_id).
+model StudentClass {
+  id        Int @id @default(autoincrement())
+  studentId Int @map("student_id")
+  classId   Int @map("class_id")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  student Siswa @relation(fields: [studentId], references: [id], onDelete: Restrict)
+  class   Class @relation(fields: [classId], references: [id], onDelete: Restrict)
+
+  @@unique([studentId, classId])
+  @@index([studentId])
+  @@index([classId])
+  @@map("student_classes")
 }
 
 // ----------------------------------------------------------------------------
 // Bank soal
 // ----------------------------------------------------------------------------
 
+model QuestionGroup {
+  id          Int            @id @default(autoincrement())
+  title       String         @db.VarChar(200)
+  description String?        @db.Text
+  status      QuestionStatus @default(active)
+  createdBy   Int            @map("created_by")
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  creator   User       @relation("QuestionGroupCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  questions Question[]
+
+  @@index([status])
+  @@index([createdBy])
+  @@map("question_groups")
+}
+
+/// Bank soal. `type` = perbaikan DBML (dibutuhkan saat membuat snapshot quiz).
 model Question {
-  id          String       @id @default(uuid()) @db.Uuid
-  subjectId   String?      @map("subject_id") @db.Uuid
-  createdById String       @map("created_by_id") @db.Uuid
-  type        QuestionType @default(MULTIPLE_CHOICE)
-  difficulty  Difficulty   @default(MEDIUM)
-  gradeLevel  Int?         @map("grade_level")
-  /// Teks soal (boleh HTML sederhana)
-  text        String       @db.Text
-  imageUrl    String?      @map("image_url") @db.VarChar(500)
-  /// Poin default; dapat ditimpa per quiz lewat QuizQuestion.points
-  points      Int          @default(1)
-  explanation String?      @db.Text
-  /// Jawaban acuan untuk SHORT_ANSWER (case-insensitive, dipisah "|")
-  answerKey   String?      @map("answer_key") @db.Text
-  tags        String[]     @default([])
-  isActive    Boolean      @default(true) @map("is_active")
+  id              Int          @id @default(autoincrement())
+  questionGroupId Int          @map("question_group_id")
+  type            QuestionType @default(multiple_choice)
+  content         String       @db.Text
+  points          Decimal      @default(1) @db.Decimal(6, 2)
+  explanation     String?      @db.Text
+  imageUrl        String?      @map("image_url") @db.VarChar(500)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  subject       Subject?         @relation(fields: [subjectId], references: [id], onDelete: SetNull)
-  createdBy     User             @relation("QuestionAuthor", fields: [createdById], references: [id])
-  options       QuestionOption[]
+  group        QuestionGroup    @relation(fields: [questionGroupId], references: [id], onDelete: Restrict)
+  options      QuestionOption[]
   quizQuestions QuizQuestion[]
-  answers       Answer[]
 
-  @@index([subjectId, isActive])
-  @@index([createdById])
+  @@index([questionGroupId])
   @@map("questions")
 }
 
 model QuestionOption {
-  id         String  @id @default(uuid()) @db.Uuid
-  questionId String  @map("question_id") @db.Uuid
-  label      String  @db.VarChar(5) // "A".."E"
-  text       String  @db.Text
-  imageUrl   String? @map("image_url") @db.VarChar(500)
-  isCorrect  Boolean @default(false) @map("is_correct")
-  orderIndex Int     @map("order_index")
+  id          Int     @id @default(autoincrement())
+  questionId  Int     @map("question_id")
+  optionLabel String  @map("option_label") @db.VarChar(10) // A/B/C/D/E
+  optionText  String  @map("option_text") @db.Text
+  isCorrect   Boolean @default(false) @map("is_correct")
+  imageUrl    String? @map("image_url") @db.VarChar(500)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   question Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  answers  Answer[] @relation("AnswerSelectedOption")
 
-  @@unique([questionId, label])
-  @@index([questionId])
+  @@unique([questionId, optionLabel])
   @@map("question_options")
 }
 
@@ -319,214 +341,258 @@ model QuestionOption {
 // Quiz
 // ----------------------------------------------------------------------------
 
+/// passing_score & show_result_to_student = tambahan di luar DBML (dibutuhkan
+/// UI Figma: toggle "Perlindungan" dan badge isPassed di halaman Hasil).
 model Quiz {
-  id          String     @id @default(uuid()) @db.Uuid
+  id          Int        @id @default(autoincrement())
+  createdBy   Int        @map("created_by")
   title       String     @db.VarChar(200)
   description String?    @db.Text
-  subjectId   String?    @map("subject_id") @db.Uuid
-  createdById String     @map("created_by_id") @db.Uuid
-  status      QuizStatus @default(DRAFT)
 
-  /// Kode join untuk peserta (web & mobile)
-  joinCode String @unique @map("join_code") @db.VarChar(10)
-
-  /// Jendela waktu terjadwal - dipakai untuk validasi bentrok
+  /// Jadwal rencana; sekaligus deadline pengerjaan (tidak ada durasi individual)
   scheduledStartAt DateTime @map("scheduled_start_at") @db.Timestamptz(3)
   scheduledEndAt   DateTime @map("scheduled_end_at") @db.Timestamptz(3)
-  /// Durasi pengerjaan per peserta (menit)
-  durationMinutes  Int      @map("duration_minutes")
 
-  /// Maks pelanggaran sebelum peserta otomatis didiskualifikasi (0 = nonaktif)
-  maxViolations    Int     @default(3) @map("max_violations")
-  autoKickOnMax    Boolean @default(true) @map("auto_kick_on_max")
-  shuffleQuestions Boolean @default(false) @map("shuffle_questions")
-  shuffleOptions   Boolean @default(false) @map("shuffle_options")
-  showResult       Boolean @default(true) @map("show_result_to_student")
-  passingScore     Int     @default(70) @map("passing_score")
+  maxViolations     Int     @default(3) @map("max_violations")
+  randomizeQuestions Boolean @default(false) @map("randomize_questions")
+  randomizeAnswers  Boolean @default(false) @map("randomize_answers")
+  passingScore      Int     @default(70) @map("passing_score")
+  showResultToStudent Boolean @default(true) @map("show_result_to_student")
 
-  /// Waktu aktual guru menekan tombol start / end
-  startedAt DateTime? @map("started_at") @db.Timestamptz(3)
-  endedAt   DateTime? @map("ended_at") @db.Timestamptz(3)
+  status    QuizStatus @default(draft)
+  /// Waktu aktual start/end ditekan guru
+  startedAt DateTime?  @map("started_at") @db.Timestamptz(3)
+  endedAt   DateTime?  @map("ended_at") @db.Timestamptz(3)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  subject      Subject?          @relation(fields: [subjectId], references: [id], onDelete: SetNull)
-  createdBy    User              @relation("QuizAuthor", fields: [createdById], references: [id])
+  creator      User              @relation("QuizCreator", fields: [createdBy], references: [id], onDelete: Restrict)
   questions    QuizQuestion[]
   targets      QuizTarget[]
   participants QuizParticipant[]
+  violations   Violation[]
 
   @@index([status, scheduledStartAt])
-  @@index([createdById, status])
+  @@index([createdBy])
   @@map("quizzes")
 }
 
-model QuizQuestion {
-  id         String @id @default(uuid()) @db.Uuid
-  quizId     String @map("quiz_id") @db.Uuid
-  questionId String @map("question_id") @db.Uuid
-  orderIndex Int    @map("order_index")
-  /// Override poin bawaan soal
-  points     Int
-
-  quiz     Quiz     @relation(fields: [quizId], references: [id], onDelete: Cascade)
-  question Question @relation(fields: [questionId], references: [id], onDelete: Restrict)
-  answers  Answer[]
-
-  @@unique([quizId, questionId])
-  @@index([quizId, orderIndex])
-  @@map("quiz_questions")
-}
-
+/// Target quiz: tepat satu dari class_id / student_id per baris (validasi XOR
+/// di aplikasi; NULL bersifat distinct pada unique index Postgres).
 model QuizTarget {
-  id          String @id @default(uuid()) @db.Uuid
-  quizId      String @map("quiz_id") @db.Uuid
-  classroomId String @map("classroom_id") @db.Uuid
+  id        Int  @id @default(autoincrement())
+  quizId    Int  @map("quiz_id")
+  classId   Int? @map("class_id")
+  studentId Int? @map("student_id")
 
-  quiz      Quiz      @relation(fields: [quizId], references: [id], onDelete: Cascade)
-  classroom Classroom @relation(fields: [classroomId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  @@unique([quizId, classroomId])
+  quiz    Quiz   @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  class   Class? @relation(fields: [classId], references: [id], onDelete: Restrict)
+  student Siswa? @relation(fields: [studentId], references: [id], onDelete: Restrict)
+
+  @@unique([quizId, classId])
+  @@unique([quizId, studentId])
+  @@index([quizId])
+  @@index([classId])
+  @@index([studentId])
   @@map("quiz_targets")
 }
 
+/// Snapshot soal per quiz — disalin dari bank soal saat publish, tidak berubah
+/// setelahnya. source_question_id merujuk questions.id (perbaikan DBML yang
+/// salah merujuk question_groups.id).
+model QuizQuestion {
+  id               Int          @id @default(autoincrement())
+  quizId           Int          @map("quiz_id")
+  sourceQuestionId Int?         @map("source_question_id")
+  type             QuestionType
+  content          String       @db.Text
+  points           Decimal      @db.Decimal(6, 2)
+  questionOrder    Int          @map("question_order")
+  explanation      String?      @db.Text
+  imageUrl         String?      @map("image_url") @db.VarChar(500)
+
+  quiz           Quiz                 @relation(fields: [quizId], references: [id], onDelete: Cascade)
+  sourceQuestion Question?            @relation(fields: [sourceQuestionId], references: [id], onDelete: SetNull)
+  options        QuizQuestionOption[]
+  answers        QuizAnswer[]
+
+  @@unique([quizId, questionOrder])
+  @@unique([quizId, sourceQuestionId])
+  @@index([sourceQuestionId])
+  @@map("quiz_questions")
+}
+
+/// Snapshot opsi jawaban — disalin saat publish.
+model QuizQuestionOption {
+  id             Int     @id @default(autoincrement())
+  quizQuestionId Int     @map("quiz_question_id")
+  optionLabel    String  @map("option_label") @db.VarChar(10)
+  optionText     String  @map("option_text") @db.Text
+  isCorrect      Boolean @default(false) @map("is_correct")
+  imageUrl       String? @map("image_url") @db.VarChar(500)
+
+  quizQuestion QuizQuestion @relation(fields: [quizQuestionId], references: [id], onDelete: Cascade)
+  answers    QuizAnswer[]
+
+  @@unique([quizQuestionId, optionLabel])
+  @@map("quiz_question_options")
+}
+
+/// last_seen_at/kick_reason/device_id/ip_address/user_agent = tambahan
+/// operasional di luar DBML (monitoring live, dialog kick, forensik).
 model QuizParticipant {
-  id        String            @id @default(uuid()) @db.Uuid
-  quizId    String            @map("quiz_id") @db.Uuid
-  studentId String            @map("student_id") @db.Uuid
-  status    ParticipantStatus @default(INVITED)
+  id     Int               @id @default(autoincrement())
+  quizId Int               @map("quiz_id")
+  userId Int               @map("user_id")
+  /// Snapshot kelas ketika quiz dipublish (history tidak berubah saat naik kelas)
+  classId Int?             @map("class_id")
+  status  ParticipantStatus @default(invited)
 
   joinedAt    DateTime? @map("joined_at") @db.Timestamptz(3)
   startedAt   DateTime? @map("started_at") @db.Timestamptz(3)
-  /// Batas waktu individual = startedAt + durationMinutes
-  deadlineAt  DateTime? @map("deadline_at") @db.Timestamptz(3)
   submittedAt DateTime? @map("submitted_at") @db.Timestamptz(3)
   lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz(3)
 
-  /// Hasil penilaian (dihitung saat submit / auto-submit)
-  score            Decimal @default(0) @db.Decimal(6, 2)
-  rawPoints        Int     @default(0) @map("raw_points")
-  maxPoints        Int     @default(0) @map("max_points")
-  correctCount     Int     @default(0) @map("correct_count")
-  wrongCount       Int     @default(0) @map("wrong_count")
-  unansweredCount  Int     @default(0) @map("unanswered_count")
-
-  /// Denormalisasi untuk live monitoring agar tidak perlu agregasi tiap polling
-  totalViolations Int       @default(0) @map("total_violations")
-  lastViolationAt DateTime? @map("last_violation_at") @db.Timestamptz(3)
-
-  kickedById String?   @map("kicked_by_id") @db.Uuid
   kickedAt   DateTime? @map("kicked_at") @db.Timestamptz(3)
+  kickedById Int?      @map("kicked_by")
   kickReason String?   @map("kick_reason") @db.VarChar(255)
 
-  /// Urutan soal hasil pengacakan per peserta: array questionId
-  questionOrder String[] @default([]) @map("question_order")
+  violationCount  Int       @default(0) @map("violation_count")
+  lastViolationAt DateTime? @map("last_violation_at") @db.Timestamptz(3)
 
+  /// 0-100, NULL sampai dinilai (esai menunggu grading guru)
+  score Decimal? @db.Decimal(5, 2)
+
+  deviceId  String? @map("device_id") @db.VarChar(255)
   ipAddress String? @map("ip_address") @db.VarChar(64)
   userAgent String? @map("user_agent") @db.VarChar(500)
-  deviceId  String? @map("device_id") @db.VarChar(128)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
-  quiz       Quiz           @relation(fields: [quizId], references: [id], onDelete: Cascade)
-  student    User           @relation("ParticipantStudent", fields: [studentId], references: [id], onDelete: Cascade)
-  kickedBy   User?          @relation("ParticipantKickedBy", fields: [kickedById], references: [id], onDelete: SetNull)
-  answers    Answer[]
-  violations ViolationLog[]
+  quiz       Quiz         @relation(fields: [quizId], references: [id], onDelete: Restrict)
+  user       User         @relation("ParticipantUser", fields: [userId], references: [id], onDelete: Restrict)
+  class      Class?       @relation(fields: [classId], references: [id], onDelete: Restrict)
+  kickedBy   User?        @relation("ParticipantKickedBy", fields: [kickedById], references: [id], onDelete: SetNull)
+  answers    QuizAnswer[]
+  violations Violation[]
 
-  @@unique([quizId, studentId])
+  @@unique([quizId, userId])
   @@index([quizId, status])
-  @@index([quizId, score])
+  @@index([quizId, classId])
+  @@index([userId])
+  @@index([classId])
   @@map("quiz_participants")
 }
 
-model Answer {
-  id             String  @id @default(uuid()) @db.Uuid
-  participantId  String  @map("participant_id") @db.Uuid
-  quizQuestionId String  @map("quiz_question_id") @db.Uuid
-  questionId     String  @map("question_id") @db.Uuid
+/// Baris dibuat saat attempt dimulai (satu per soal, `position` = urutan yang
+/// diterima peserta), lalu di-update saat siswa menjawab.
+/// answer_text = perbaikan DBML (jawaban esai tidak punya tempat menyimpan).
+model QuizAnswer {
+  id               BigInt   @id @default(autoincrement())
+  quizParticipantId Int      @map("quiz_participant_id")
+  quizQuestionId   Int      @map("quiz_question_id")
 
-  /// MULTIPLE_CHOICE / TRUE_FALSE
-  selectedOptionId  String?  @map("selected_option_id") @db.Uuid
-  /// MULTIPLE_ANSWER
-  selectedOptionIds String[] @default([]) @map("selected_option_ids")
-  /// SHORT_ANSWER
-  textAnswer        String?  @map("text_answer") @db.Text
+  /// Urutan soal yang diterima peserta
+  position     Int
+  /// Urutan opsi yang diterima peserta (array id quiz_question_options)
+  optionOrder  Json?        @map("option_order")
 
+  selectedOptionId Int?     @map("selected_option_id")
+  answerText       String?  @map("answer_text") @db.Text
   isCorrect        Boolean? @map("is_correct")
-  pointsAwarded    Int      @default(0) @map("points_awarded")
-  isFlagged        Boolean  @default(false) @map("is_flagged") // ditandai ragu oleh peserta
-  timeSpentSeconds Int      @default(0) @map("time_spent_seconds")
+  pointsAwarded    Decimal? @map("points_awarded") @db.Decimal(6, 2)
 
-  answeredAt DateTime @default(now()) @map("answered_at") @db.Timestamptz(3)
-  updatedAt  DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
+  answeredAt DateTime? @map("answered_at") @db.Timestamptz(3)
 
-  participant    QuizParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
-  quizQuestion   QuizQuestion    @relation(fields: [quizQuestionId], references: [id], onDelete: Cascade)
-  question       Question        @relation(fields: [questionId], references: [id], onDelete: Cascade)
-  selectedOption QuestionOption? @relation("AnswerSelectedOption", fields: [selectedOptionId], references: [id], onDelete: SetNull)
+  participant    QuizParticipant     @relation(fields: [quizParticipantId], references: [id], onDelete: Restrict)
+  quizQuestion   QuizQuestion        @relation(fields: [quizQuestionId], references: [id], onDelete: Restrict)
+  selectedOption QuizQuestionOption? @relation(fields: [selectedOptionId], references: [id], onDelete: Restrict)
 
-  @@unique([participantId, quizQuestionId])
-  @@index([participantId])
-  @@map("answers")
-}
-
-model ViolationLog {
-  id            String            @id @default(uuid()) @db.Uuid
-  participantId String            @map("participant_id") @db.Uuid
-  type          ViolationType
-  severity      ViolationSeverity @default(MEDIUM)
-  /// Lama kejadian (mis. berapa ms tab tidak aktif)
-  durationMs    Int?              @map("duration_ms")
-  /// Payload bebas dari klien: userAgent, koordinat, confidence model, dsb.
-  metadata      Json?
-  screenshotUrl String?           @map("screenshot_url") @db.VarChar(500)
-  detectedAt    DateTime          @default(now()) @map("detected_at") @db.Timestamptz(3)
-
-  participant QuizParticipant @relation(fields: [participantId], references: [id], onDelete: Cascade)
-
-  @@index([participantId, detectedAt])
-  @@index([participantId, type])
-  @@map("violation_logs")
+  @@unique([quizParticipantId, quizQuestionId])
+  @@index([quizParticipantId, position])
+  @@index([quizQuestionId])
+  @@index([selectedOptionId])
+  @@map("quiz_answers")
 }
 
 // ----------------------------------------------------------------------------
-// Operasional
+// Pelanggaran
+// ----------------------------------------------------------------------------
+
+/// Lookup jenis pelanggaran. `category` = tambahan di luar DBML (menggantikan
+/// pengelompokan hard-coded; dipakai collapsible monitoring & export).
+model ViolationType {
+  code     String @id @db.VarChar(50)
+  label    String @db.VarChar(100)
+  category String @db.VarChar(20)
+
+  violations Violation[]
+
+  @@map("violation_types")
+}
+
+/// client_event_id = idempotensi event dari klien (unique per peserta;
+/// NULL distinct sehingga event tanpa id tidak pernah ter-dedupe).
+/// severity/duration/screenshot dilipat ke metadata.
+model Violation {
+  id                BigInt           @id @default(autoincrement())
+  quizId            Int              @map("quiz_id")
+  quizParticipantId Int              @map("quiz_participant_id")
+  typeCode          String           @map("type_code") @db.VarChar(50)
+  action            ViolationsStatus @default(warning)
+  clientEventId     String?          @map("client_event_id") @db.VarChar(100)
+  occurredAt        DateTime         @map("occurred_at") @db.Timestamptz(3)
+  metadata          Json?
+
+  quiz        Quiz            @relation(fields: [quizId], references: [id], onDelete: Restrict)
+  participant QuizParticipant @relation(fields: [quizParticipantId], references: [id], onDelete: Restrict)
+  type        ViolationType   @relation(fields: [typeCode], references: [code], onDelete: Restrict)
+
+  @@unique([quizParticipantId, clientEventId])
+  @@index([quizParticipantId, occurredAt])
+  @@index([quizId])
+  @@index([typeCode])
+  @@map("violations")
+}
+
+// ----------------------------------------------------------------------------
+// Operasional (dipertahankan di luar DBML)
 // ----------------------------------------------------------------------------
 
 model ImportJob {
-  id          String       @id @default(uuid()) @db.Uuid
+  id          Int          @id @default(autoincrement())
   type        ImportType
-  status      ImportStatus @default(PENDING)
+  status      ImportStatus @default(pending)
   fileName    String       @map("file_name") @db.VarChar(255)
   totalRows   Int          @default(0) @map("total_rows")
   successRows Int          @default(0) @map("success_rows")
   failedRows  Int          @default(0) @map("failed_rows")
-  /// [{ row: 3, message: "Email sudah terpakai" }]
+  /// [{ row: 3, message: "Username sudah terpakai" }]
   errors      Json?
-  createdById String       @map("created_by_id") @db.Uuid
+  createdById Int          @map("created_by_id")
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   finishedAt  DateTime?    @map("finished_at") @db.Timestamptz(3)
 
-  createdBy User @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  createdBy User @relation("ImportCreator", fields: [createdById], references: [id], onDelete: Cascade)
 
   @@index([createdById, type])
   @@map("import_jobs")
 }
 
 model AuditLog {
-  id         String   @id @default(uuid()) @db.Uuid
-  actorId    String?  @map("actor_id") @db.Uuid
-  action     String   @db.VarChar(80) // "user.create", "quiz.start", "participant.kick"
+  id         Int      @id @default(autoincrement())
+  actorId    Int?     @map("actor_id")
+  action     String   @db.VarChar(80) // "user.create", "quiz.start", "answer.graded"
   entityType String   @map("entity_type") @db.VarChar(50)
   entityId   String?  @map("entity_id") @db.VarChar(64)
   metadata   Json?
   ipAddress  String?  @map("ip_address") @db.VarChar(64)
   createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
-  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+  actor User? @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
 
   @@index([entityType, entityId])
   @@index([actorId, createdAt])

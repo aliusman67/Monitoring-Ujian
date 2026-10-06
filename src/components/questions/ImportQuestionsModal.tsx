@@ -1,0 +1,30 @@
+'use client';
+
+/**
+ * Dialog "Import Soal" (Figma 5:5046) — pembungkus Modal dari
+ * ImportQuestionsForm.
+ */
+
+import { Modal } from '@/components/ui/Modal';
+import { ImportQuestionsForm } from './ImportQuestionsForm';
+import type { QuestionGroup } from './types';
+
+export interface ImportQuestionsModalProps {
+  open: boolean;
+  onClose: () => void;
+  groups: QuestionGroup[];
+  onImported?: () => void;
+}
+
+export function ImportQuestionsModal({ open, onClose, groups, onImported }: ImportQuestionsModalProps) {
+  return (
+    <Modal
+      open={open}
+      onClose={onClose}
+      title="Import Soal"
+      description="Unggah soal pilihan ganda beserta opsi, kunci jawaban, dan bobot poin."
+    >
+      <ImportQuestionsForm groups={groups} onCancel={onClose} onImported={onImported} />
+    </Modal>
+  );
+}

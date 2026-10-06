@@ -1,195 +1,133 @@
-import { Prisma, QuizStatus, Role } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, buildPageMeta, created, handle, paginated, parseBody, parseQuery } from '@/lib/http';
+import {
+  ApiError,
+  buildPageMeta,
+  created,
+  handle,
+  paginated,
+  parseBody,
+  parseQuery,
+} from '@/lib/http';
 import { requireStaff } from '@/lib/auth';
-import { generateJoinCode } from '@/lib/crypto';
-import { writeAudit } from '@/lib/audit';
-import { skipTake } from '@/lib/validators/common';
 import { createQuizSchema, listQuizzesSchema } from '@/lib/validators/quiz';
-import { assertNoScheduleConflict, effectiveStatus } from '@/lib/services/quiz-schedule';
+import { findScheduleConflicts } from '@/lib/services/quiz-schedule';
+import { writeAudit } from '@/lib/audit';
+import { RoleName } from '@/lib/roles';
+import type { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
 
-const SORTABLE = new Set(['createdAt', 'scheduledStartAt', 'title', 'updatedAt']);
-
 /**
- * GET /api/quizzes - daftar quiz untuk halaman Overview dan History.
- *
- * Filter status memakai kolom `status` di database, sementara setiap item juga
- * membawa `effectiveStatus` yang memperhitungkan jadwal yang sudah lewat.
+ * GET /api/quizzes - daftar quiz. Guru hanya melihat miliknya; admin semua.
  */
 export const GET = handle(async (request: Request) => {
   const auth = await requireStaff(request);
   const query = parseQuery(request, listQuizzesSchema);
 
   const where: Prisma.QuizWhereInput = {
-    // Guru hanya melihat quiz miliknya; admin melihat seluruh quiz.
-    // FILTER TIDAK BOLEH DITIMPA QUERY: sebelumnya `query.createdById` dievaluasi
-    // setelah scope guru pada object literal yang sama, sehingga `?createdById=<id>`
-    // membuat guru A melihat daftar quiz guru B lengkap dengan joinCode-nya.
-    ...(auth.user.role === Role.TEACHER
-      ? { createdById: auth.user.id }
-      : query.createdById
-        ? { createdById: query.createdById }
-        : {}),
+    ...(auth.user.role === RoleName.TEACHER ? { createdBy: auth.user.id } : {}),
     ...(query.status ? { status: query.status } : {}),
-    ...(query.subjectId ? { subjectId: query.subjectId } : {}),
-    ...(query.classroomId ? { targets: { some: { classroomId: query.classroomId } } } : {}),
-    ...(query.from || query.to
-      ? {
-          scheduledStartAt: {
-            ...(query.from ? { gte: query.from } : {}),
-            ...(query.to ? { lte: query.to } : {}),
-          },
-        }
-      : {}),
-    ...(query.search
-      ? {
-          OR: [
-            { title: { contains: query.search, mode: 'insensitive' } },
-            { description: { contains: query.search, mode: 'insensitive' } },
-            { joinCode: { contains: query.search, mode: 'insensitive' } },
-          ],
-        }
-      : {}),
+    ...(query.search ? { title: { contains: query.search, mode: 'insensitive' } } : {}),
   };
-
-  const sortBy = query.sortBy && SORTABLE.has(query.sortBy) ? query.sortBy : 'createdAt';
 
   const [total, quizzes] = await prisma.$transaction([
     prisma.quiz.count({ where }),
     prisma.quiz.findMany({
       where,
-      ...skipTake(query),
-      orderBy: { [sortBy]: query.sortDir },
       select: {
         id: true,
         title: true,
         status: true,
-        joinCode: true,
         scheduledStartAt: true,
         scheduledEndAt: true,
-        durationMinutes: true,
         maxViolations: true,
-        shuffleQuestions: true,
-        startedAt: true,
-        endedAt: true,
+        passingScore: true,
         createdAt: true,
-        subject: { select: { id: true, code: true, name: true } },
-        createdBy: { select: { id: true, fullName: true } },
-        targets: { select: { classroom: { select: { id: true, name: true } } } },
-        _count: { select: { questions: true, participants: true } },
+        creator: { select: { id: true, name: true } },
+        _count: { select: { participants: true } },
       },
+      orderBy: { createdAt: 'desc' },
+      skip: (query.page - 1) * query.perPage,
+      take: query.perPage,
     }),
   ]);
 
-  const items = quizzes.map(({ _count, targets, ...quiz }) => ({
-    ...quiz,
-    effectiveStatus: effectiveStatus(quiz),
-    classrooms: targets.map((t) => t.classroom),
-    questionCount: _count.questions,
-    participantCount: _count.participants,
-  }));
-
-  return paginated(items, buildPageMeta(query.page, query.perPage, total));
+  return paginated(
+    quizzes.map(({ _count, ...rest }) => ({ ...rest, participantCount: _count.participants })),
+    buildPageMeta(query.page, query.perPage, total),
+  );
 });
 
 /**
- * POST /api/quizzes - Form Create.
- *
- * Quiz selalu lahir sebagai DRAFT; publikasi dilakukan terpisah lewat
- * /api/quizzes/{id}/publish agar jadwal sempat ditinjau sebelum mengunci slot
- * waktu kelas.
+ * POST /api/quizzes - buat quiz DRAFT lengkap dengan pick soal & target.
+ * Konflik jadwal dengan quiz scheduled/ongoing lain ditolak 409 + detail.
  */
 export const POST = handle(async (request: Request) => {
   const auth = await requireStaff(request);
   const body = await parseBody(request, createQuizSchema);
 
-  await assertNoScheduleConflict({
+  const conflicts = await findScheduleConflicts({
     scheduledStartAt: body.scheduledStartAt,
     scheduledEndAt: body.scheduledEndAt,
-    durationMinutes: body.durationMinutes,
-    classroomIds: body.classroomIds,
+    classIds: body.targets.map((target) => target.classId).filter((v): v is number => v !== undefined),
+    studentIds: body.targets.map((target) => target.studentId).filter((v): v is number => v !== undefined),
   });
-
-  const classrooms = await prisma.classroom.findMany({
-    where: { id: { in: body.classroomIds }, isActive: true },
-    select: { id: true },
-  });
-  if (classrooms.length !== body.classroomIds.length) {
-    throw ApiError.unprocessable('Terdapat kelas yang tidak ditemukan atau sudah nonaktif', {
-      classroomIds: 'Kelas tidak valid',
-    });
+  if (conflicts.length > 0) {
+    throw ApiError.conflict('Jadwal bentrok dengan quiz lain', { conflicts });
   }
 
-  const questionIds = body.questions.map((q) => q.questionId);
-  const questions = questionIds.length
-    ? await prisma.question.findMany({
-        where: { id: { in: questionIds }, isActive: true },
-        select: { id: true, points: true },
-      })
-    : [];
-
-  if (questions.length !== questionIds.length) {
-    throw ApiError.unprocessable('Terdapat soal yang tidak ditemukan atau sudah nonaktif', {
-      questions: 'Soal tidak valid',
-    });
-  }
-
-  const pointsById = new Map(questions.map((q) => [q.id, q.points]));
+  const questions = await prisma.question.findMany({
+    where: { id: { in: body.questions.map((pick) => pick.sourceQuestionId) } },
+    select: { id: true, type: true, content: true, points: true, explanation: true, imageUrl: true },
+  });
+  const questionById = new Map(questions.map((question) => [question.id, question]));
 
   const quiz = await prisma.$transaction(async (tx) => {
-    // Kode join harus unik; tabrakan sangat jarang, tapi tetap dicoba ulang.
-    let joinCode = generateJoinCode();
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const exists = await tx.quiz.findUnique({ where: { joinCode }, select: { id: true } });
-      if (!exists) break;
-      joinCode = generateJoinCode();
-    }
-
-    return tx.quiz.create({
+    const createdQuiz = await tx.quiz.create({
       data: {
+        createdBy: auth.user.id,
         title: body.title,
-        description: body.description ?? null,
-        subjectId: body.subjectId ?? null,
-        createdById: auth.user.id,
-        status: QuizStatus.DRAFT,
-        joinCode,
+        description: body.description,
         scheduledStartAt: body.scheduledStartAt,
         scheduledEndAt: body.scheduledEndAt,
-        durationMinutes: body.durationMinutes,
         maxViolations: body.maxViolations,
-        autoKickOnMax: body.autoKickOnMax,
-        shuffleQuestions: body.shuffleQuestions,
-        shuffleOptions: body.shuffleOptions,
-        showResult: body.showResult,
+        randomizeQuestions: body.randomizeQuestions,
+        randomizeAnswers: body.randomizeAnswers,
         passingScore: body.passingScore,
+        showResultToStudent: body.showResultToStudent,
+        status: 'draft',
         targets: {
-          create: body.classroomIds.map((classroomId) => ({ classroomId })),
-        },
-        questions: {
-          create: body.questions.map((q, index) => ({
-            questionId: q.questionId,
-            orderIndex: index,
-            points: q.points ?? pointsById.get(q.questionId) ?? 1,
+          create: body.targets.map((target) => ({
+            classId: target.classId,
+            studentId: target.studentId,
           })),
         },
       },
-      select: {
-        id: true,
-        title: true,
-        status: true,
-        joinCode: true,
-        scheduledStartAt: true,
-        scheduledEndAt: true,
-        durationMinutes: true,
-        maxViolations: true,
-        shuffleQuestions: true,
-        createdAt: true,
-        targets: { select: { classroom: { select: { id: true, name: true } } } },
-        _count: { select: { questions: true } },
-      },
+      select: { id: true },
     });
+
+    let order = 1;
+    for (const pick of body.questions) {
+      const source = questionById.get(pick.sourceQuestionId);
+      if (!source) {
+        throw ApiError.unprocessable(`Soal id ${pick.sourceQuestionId} tidak ditemukan`);
+      }
+      await tx.quizQuestion.create({
+        data: {
+          quizId: createdQuiz.id,
+          sourceQuestionId: source.id,
+          type: source.type,
+          content: source.content,
+          explanation: source.explanation,
+          imageUrl: source.imageUrl,
+          points: pick.points ?? Number(source.points),
+          questionOrder: order,
+        },
+      });
+      order += 1;
+    }
+
+    return tx.quiz.findUniqueOrThrow({ where: { id: createdQuiz.id }, select: { id: true, title: true, status: true } });
   });
 
   writeAudit({
@@ -197,15 +135,8 @@ export const POST = handle(async (request: Request) => {
     action: 'quiz.create',
     entityType: 'quiz',
     entityId: quiz.id,
-    metadata: { title: quiz.title },
     request,
   });
 
-  const { targets, _count, ...rest } = quiz;
-
-  return created({
-    ...rest,
-    classrooms: targets.map((t) => t.classroom),
-    questionCount: _count.questions,
-  });
+  return created(quiz);
 });

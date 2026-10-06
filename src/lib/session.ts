@@ -1,16 +1,16 @@
 import { cookies } from 'next/headers';
-import type { Role } from '@prisma/client';
 import { prisma } from './prisma';
 import { env } from './env';
 import { generateToken, hashToken, safeEqual } from './crypto';
 import { ApiError } from './http';
+import { RoleName, isRoleName } from './roles';
 
 /**
  * Auth jalur-1: session berbasis cookie untuk aplikasi web.
  *
  * Token session bersifat opaque (bukan JWT) dan state-nya hidup di tabel
  * `sessions`, sehingga admin dapat mencabut akses seketika - berbeda dengan JWT
- * yang tetap valid sampai kedaluwarsa.
+ * yang tetap valid sampai kedaluwarsa. Jalur mobile/API memakai `auth_sessions`.
  */
 
 export const SESSION_COOKIE = 'exam_session';
@@ -18,10 +18,11 @@ export const CSRF_COOKIE = 'exam_csrf';
 export const CSRF_HEADER = 'x-csrf-token';
 
 export interface SessionUser {
-  id: string;
-  email: string;
-  fullName: string;
-  role: Role;
+  id: number;
+  username: string;
+  name: string;
+  role: RoleName;
+  avatarUrl: string | null;
 }
 
 export interface ResolvedSession {
@@ -42,7 +43,7 @@ function cookieBaseOptions() {
 
 /** Buat session baru + set cookie. Mengembalikan token CSRF untuk dipakai klien. */
 export async function createSession(params: {
-  userId: string;
+  userId: number;
   userAgent?: string;
   ipAddress?: string;
 }): Promise<{ sessionId: string; expiresAt: Date; csrfToken: string }> {
@@ -71,6 +72,23 @@ export async function createSession(params: {
   return { sessionId: session.id, expiresAt, csrfToken };
 }
 
+function toSessionUser(user: {
+  id: number;
+  username: string;
+  name: string;
+  avatarUrl: string | null;
+  role: { name: string };
+}): SessionUser | null {
+  if (!isRoleName(user.role.name)) return null;
+  return {
+    id: user.id,
+    username: user.username,
+    name: user.name,
+    role: user.role.name,
+    avatarUrl: user.avatarUrl,
+  };
+}
+
 /** Baca session dari cookie request. Mengembalikan null jika tidak valid. */
 export async function resolveSession(): Promise<ResolvedSession | null> {
   const jar = await cookies();
@@ -85,12 +103,21 @@ export async function resolveSession(): Promise<ResolvedSession | null> {
       revokedAt: true,
       lastActivityAt: true,
       csrfTokenHash: true,
-      user: { select: { id: true, email: true, fullName: true, role: true, isActive: true } },
+      user: {
+        select: {
+          id: true,
+          username: true,
+          name: true,
+          avatarUrl: true,
+          status: true,
+          role: { select: { name: true } },
+        },
+      },
     },
   });
 
   if (!session || session.revokedAt || session.expiresAt <= new Date()) return null;
-  if (!session.user.isActive) return null;
+  if (session.user.status !== 'active') return null;
 
   // Idle timeout: session menganggur terlalu lama dianggap mati.
   const idleLimitMs = env.sessionIdleTimeoutMinutes * 60 * 1000;
@@ -110,16 +137,14 @@ export async function resolveSession(): Promise<ResolvedSession | null> {
       .catch(() => undefined);
   }
 
+  const user = toSessionUser(session.user);
+  if (!user) return null;
+
   return {
     sessionId: session.id,
     csrfTokenHash: session.csrfTokenHash,
     expiresAt: session.expiresAt,
-    user: {
-      id: session.user.id,
-      email: session.user.email,
-      fullName: session.user.fullName,
-      role: session.user.role,
-    },
+    user,
   };
 }
 
@@ -141,9 +166,17 @@ export async function destroySession(sessionId?: string): Promise<void> {
   jar.delete(CSRF_COOKIE);
 }
 
-/** Cabut semua session milik user - dipakai saat reset password / nonaktifkan user. */
-export async function revokeAllSessions(userId: string): Promise<void> {
+/** Cabut semua session web milik user - dipakai saat reset password / nonaktif. */
+export async function revokeAllSessions(userId: number): Promise<void> {
   await prisma.session.updateMany({
+    where: { userId, revokedAt: null },
+    data: { revokedAt: new Date() },
+  });
+}
+
+/** Cabut semua refresh token mobile/API milik user (tabel auth_sessions). */
+export async function revokeAllAuthSessions(userId: number): Promise<void> {
+  await prisma.authSession.updateMany({
     where: { userId, revokedAt: null },
     data: { revokedAt: new Date() },
   });

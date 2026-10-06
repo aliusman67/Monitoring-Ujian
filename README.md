@@ -185,11 +185,14 @@ ter-commit dan bisa diterapkan di produksi.
 
 ## Akun Hasil Seed (development)
 
-| Role | Email | Password |
-|---|---|---|
-| Admin | `admin@smpn5.sch.id` | `Admin#12345` |
-| Guru | `budi.guru@smpn5.sch.id` | `Guru#12345` |
-| Siswa | `siswa20251000@smpn5.sch.id` | `Siswa#12345` |
+Login menerima **identifier** = username ATAU email. Username default: admin =
+`admin`, guru = NIP, siswa = NIS.
+
+| Role | Identifier (username) | Email alternatif | Password |
+|---|---|---|---|
+| Admin | `admin` | `admin@smpn5.sch.id` | `Admin#12345` |
+| Guru | `198503152010011002` (NIP) | `budi.guru@smpn5.sch.id` | `Guru#12345` |
+| Siswa | `20251000` (NIS) | `siswa20251000@smpn5.sch.id` | `Siswa#12345` |
 
 Ganti kredensial ini sebelum dipakai di lingkungan nyata; **jangan jalankan
 seed di produksi**.
@@ -204,11 +207,11 @@ dulu (resolver tunggal: `src/lib/auth.ts`).
 ```bash
 curl -c cookies.txt -X POST http://localhost:3000/api/auth/login \
   -H 'Content-Type: application/json' \
-  -d '{"email":"admin@smpn5.sch.id","password":"Admin#12345"}'
+  -d '{"identifier":"admin","password":"Admin#12345"}'
 ```
 
-Respons memuat `session.csrfToken`. Request yang mengubah data wajib
-mengirimnya kembali:
+Respons memuat `csrfToken` (juga tersedia di cookie `exam_csrf`). Request yang
+mengubah data wajib mengirimnya kembali:
 
 ```bash
 curl -b cookies.txt -X POST http://localhost:3000/api/quizzes \
@@ -222,7 +225,7 @@ curl -b cookies.txt -X POST http://localhost:3000/api/quizzes \
 ```bash
 curl -X POST http://localhost:3000/api/auth/token \
   -H 'Content-Type: application/json' \
-  -d '{"email":"siswa20251000@smpn5.sch.id","password":"Siswa#12345","deviceId":"android-123"}'
+  -d '{"identifier":"20251000","password":"Siswa#12345","deviceId":"android-123"}'
 ```
 
 - `tokens.accessToken` — umur 30 menit, kirim sebagai `Authorization: Bearer <token>`.
@@ -232,10 +235,12 @@ curl -X POST http://localhost:3000/api/auth/token \
 
 ### Lapisan tambahan — tanda tangan HMAC
 
-Endpoint pengerjaan ujian & lifecycle quiz dapat mewajibkan header
-`x-signature`, `x-signature-timestamp`, `x-signature-nonce` (HMAC-SHA256,
-anti-replay). Mode: `SIGNATURE_ENFORCE=off|warn|jwt|all`. Format kanonik &
-contoh klien: `docs/API.md` §"Tanda tangan request".
+Mekanisme header `x-signature`, `x-signature-timestamp`, `x-signature-nonce`
+(HMAC-SHA256, anti-replay) sudah tersedia lengkap (`src/lib/signature.ts`,
+helper klien, mode `SIGNATURE_ENFORCE=off|warn|jwt|all`), tetapi pada
+implementasi saat ini **belum ada route yang menegakkannya**. Klien mobile
+dapat mulai mengirim header dari sekarang. Format kanonik & contoh klien:
+`docs/API.md` §"Tanda tangan request".
 
 ## Bentuk Respons
 
@@ -258,20 +263,31 @@ Kode error: `VALIDATION_ERROR` (422), `UNAUTHORIZED` (401), `FORBIDDEN` (403),
 ## Aplikasi Mobile (Flutter)
 
 Aplikasi Flutter berada di **repo terpisah** dan mengonsumsi API ini. Kontrak
-yang harus dijaga saat mengubah backend:
+yang harus dijaga saat mengubah backend (checklist migrasi lengkap ada di
+`docs/API.md` §"Checklist migrasi klien Flutter"):
 
-1. Login `POST /api/auth/token` dengan `deviceId` → simpan access/refresh token
-   di secure storage; refresh via `POST /api/auth/refresh` (rotasi).
-2. Header signature HMAC per request bila `SIGNATURE_ENFORCE=jwt|all`
-   (helper klien: `src/lib/signature-client.ts`).
-3. Alur ujian: `POST /api/student/quizzes/join` → `GET .../questions` →
-   `POST .../answers` (autosave batch, idempoten) → `POST .../violations` →
-   `POST .../heartbeat` (tiap 15 detik) → `POST .../submit`.
-4. Jenis pelanggaran mobile: `APP_BACKGROUND`, `SPLIT_SCREEN`,
+1. **ID integer & enum lowercase** di seluruh API (role `admin|guru|siswa`,
+   status `invited|joined|in_progress|submitted|timed_out|kicked|terminated|absent`,
+   dst.). Login `POST /api/auth/token` `{ identifier, password, deviceId }` →
+   simpan access/refresh token di secure storage; refresh via
+   `POST /api/auth/refresh` (rotasi).
+2. Header signature HMAC per request hanya ditolak bila `SIGNATURE_ENFORCE`
+   diaktifkan (saat ini belum ditegakkan di route mana pun); helper klien:
+   `src/lib/signature-client.ts`.
+3. Alur ujian (tanpa join code — peserta sudah dibuatkan saat guru publish):
+   `GET /api/student/quizzes` (dapat `participantId` + `action`) →
+   `POST .../participants/{id}/join` → `POST .../start` setelah guru menekan
+   Start → `GET .../questions` → `POST .../answers` (autosave batch via
+   `quizQuestionId`, idempoten) → `POST .../violations` (batch) →
+   `POST .../heartbeat` (tiap 15 detik; `remainingSeconds` dihitung dari
+   `scheduledEndAt`) → `POST .../submit`.
+4. Payload pelanggaran: `{ "violations": [{ "typeCode", "clientEventId",
+   "metadata" }] }` — kirim `clientEventId` unik per event agar retry tidak
+   terhitung ganda. Jenis mobile: `APP_BACKGROUND`, `SPLIT_SCREEN`,
    `NOTIFICATION_SHADE`, `LOCK_SCREEN`, `INCOMING_CALL`, `SCREENSHOT_TAKEN`,
    `SCREEN_RECORDING`, `USB_DEBUGGING`, `ROOT_OR_JAILBREAK`,
-   `EMULATOR_DETECTED`, `PERMISSION_REVOKED`, `NETWORK_DISCONNECT` — kirim
-   dengan `metadata.platform/model/osVersion`.
+   `EMULATOR_DETECTED`, `PERMISSION_REVOKED`, `NETWORK_DISCONNECT` — sertakan
+   `metadata.platform/model/osVersion`.
 
 Detail request/response: `docs/API.md` §"Sisi siswa (web dan mobile)".
 

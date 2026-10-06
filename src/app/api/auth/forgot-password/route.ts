@@ -11,26 +11,27 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/auth/forgot-password - minta tautan reset password.
  *
- * Selalu membalas sukses, baik email terdaftar maupun tidak, supaya endpoint
+ * Selalu membalas sukses, baik akun terdaftar maupun tidak, supaya endpoint
  * ini tidak bisa dipakai untuk memetakan akun yang ada (user enumeration).
  */
 export const POST = handle(async (request: Request) => {
   const body = await parseBody(request, forgotPasswordSchema);
   const ip = clientIp(request) ?? 'unknown';
+  const identifierKey = body.identifier.toLowerCase();
 
   await rateLimitIp('forgot', ip === 'unknown' ? undefined : ip, 10, 300, 900);
-  await rateLimit(`forgot:email:${body.email}`, 3, 900);
+  await rateLimit(`forgot:id:${identifierKey}`, 3, 900);
 
   const genericResponse = ok({
-    message: 'Jika email terdaftar, tautan reset password telah dikirim',
+    message: 'Jika akun terdaftar, tautan reset password telah dikirim',
   });
 
-  const user = await prisma.user.findUnique({
-    where: { email: body.email },
-    select: { id: true, isActive: true },
+  const user = await prisma.user.findFirst({
+    where: { OR: [{ username: body.identifier }, { email: identifierKey }] },
+    select: { id: true, status: true },
   });
 
-  if (!user || !user.isActive) return genericResponse;
+  if (!user || user.status !== 'active') return genericResponse;
 
   const rawToken = generateToken(32);
   const expiresAt = new Date(Date.now() + env.passwordResetTtlMinutes * 60 * 1000);
@@ -51,7 +52,7 @@ export const POST = handle(async (request: Request) => {
   // TODO: kirim lewat layanan email. Selama development, token dicetak ke log
   // server agar alur reset dapat diuji tanpa SMTP.
   if (!env.isProduction) {
-    console.info(`[auth] tautan reset password untuk ${body.email}: ${resetUrl}`);
+    console.info(`[auth] tautan reset password untuk ${body.identifier}: ${resetUrl}`);
   }
 
   writeAudit({

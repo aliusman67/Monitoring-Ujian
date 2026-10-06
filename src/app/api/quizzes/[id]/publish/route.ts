@@ -1,87 +1,76 @@
-import { QuizStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, assertUuid, handle, ok } from '@/lib/http';
+import { ApiError, assertId, handle, ok } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
-import { assertSignedRequest } from '@/lib/signature';
+import { findScheduleConflicts } from '@/lib/services/quiz-schedule';
+import { materializeParticipants, refreshSnapshots } from '@/lib/services/snapshot';
 import { writeAudit } from '@/lib/audit';
-import { assertNoScheduleConflict } from '@/lib/services/quiz-schedule';
-import { materializeParticipants } from '@/lib/services/participant';
 
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: Promise<{ id: string }> };
-
 /**
- * POST /api/quizzes/{id}/publish - DRAFT -> SCHEDULED.
+ * POST /api/quizzes/{id}/publish - draft -> scheduled.
  *
- * Di titik inilah quiz benar-benar mengunci slot waktu kelas, jadi validasi
- * bentrok dan kelengkapan soal dijalankan ulang di sini - bukan hanya saat
- * create, karena isi quiz bisa berubah selama berstatus draft.
+ * Dalam satu transaksi: segarkan snapshot soal+opsi dari bank soal, kunci
+ * urutan, dan materialisasi peserta dari target (dengan snapshot kelas).
  */
-export const POST = handle(async (request: Request, { params }: RouteContext) => {
+export const POST = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(request);
-  await assertSignedRequest(request, auth);
-  const { id } = await params;
-  assertUuid(id, 'Quiz tidak ditemukan');
+  const { id } = await context.params;
+  const quizId = assertId(id);
 
-  const quiz = await prisma.quiz.findUnique({
-    where: { id },
+  const quiz = await prisma.quiz.findUniqueOrThrow({
+    where: { id: quizId },
     select: {
       id: true,
-      title: true,
-      createdById: true,
       status: true,
+      createdBy: true,
       scheduledStartAt: true,
       scheduledEndAt: true,
-      durationMinutes: true,
-      targets: { select: { classroomId: true } },
+      targets: { select: { classId: true, studentId: true } },
       _count: { select: { questions: true } },
     },
   });
+  assertOwnerOrAdmin(auth, quiz.createdBy);
 
-  if (!quiz) throw ApiError.notFound('Quiz tidak ditemukan');
-  assertOwnerOrAdmin(auth, quiz.createdById);
-
-  if (quiz.status !== QuizStatus.DRAFT) {
-    throw ApiError.conflict(`Quiz sudah berstatus ${quiz.status}, tidak perlu dipublikasikan lagi`);
+  if (quiz.status !== 'draft') {
+    throw ApiError.conflict('Hanya quiz berstatus draft yang dapat dipublish');
   }
   if (quiz._count.questions === 0) {
     throw ApiError.unprocessable('Quiz belum memiliki soal');
   }
   if (quiz.targets.length === 0) {
-    throw ApiError.unprocessable('Quiz belum memiliki kelas peserta');
+    throw ApiError.unprocessable('Quiz belum memiliki target peserta');
   }
   if (quiz.scheduledEndAt <= new Date()) {
-    throw ApiError.unprocessable('Jadwal quiz sudah terlewat. Perbarui jadwal terlebih dahulu');
+    throw ApiError.unprocessable('Jendela waktu quiz sudah lewat; perbarui jadwal terlebih dahulu');
   }
 
-  await assertNoScheduleConflict({
+  const conflicts = await findScheduleConflicts({
     scheduledStartAt: quiz.scheduledStartAt,
     scheduledEndAt: quiz.scheduledEndAt,
-    durationMinutes: quiz.durationMinutes,
-    classroomIds: quiz.targets.map((t) => t.classroomId),
-    excludeQuizId: id,
+    classIds: quiz.targets.map((t) => t.classId).filter((v): v is number => v !== null),
+    studentIds: quiz.targets.map((t) => t.studentId).filter((v): v is number => v !== null),
+    excludeQuizId: quizId,
   });
+  if (conflicts.length > 0) {
+    throw ApiError.conflict('Jadwal bentrok dengan quiz lain', { conflicts });
+  }
 
   const participantCount = await prisma.$transaction(async (tx) => {
-    await tx.quiz.update({ where: { id }, data: { status: QuizStatus.SCHEDULED } });
-    // Daftar peserta dibuat sekarang agar waiting room langsung menampilkan
-    // siapa saja yang diharapkan hadir, bukan hanya yang sudah join.
-    return materializeParticipants(id, tx);
+    await refreshSnapshots(tx, quizId);
+    const count = await materializeParticipants(tx, quizId);
+    await tx.quiz.update({ where: { id: quizId }, data: { status: 'scheduled' } });
+    return count;
   });
 
   writeAudit({
     actorId: auth.user.id,
     action: 'quiz.publish',
     entityType: 'quiz',
-    entityId: id,
-    metadata: { title: quiz.title, participantCount },
+    entityId: quizId,
+    metadata: { participantCount },
     request,
   });
 
-  return ok({
-    message: 'Quiz berhasil dijadwalkan',
-    status: QuizStatus.SCHEDULED,
-    invitedParticipants: participantCount,
-  });
+  return ok({ message: 'Quiz dipublish', participantCount });
 });

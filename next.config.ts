@@ -66,6 +66,14 @@ const nextConfig: NextConfig = {
             : []),
         ],
       },
+      {
+        // Halaman ujian siswa butuh kamera untuk pemeriksaan proctoring
+        // mandiri; aturan ini menimpa Permissions-Policy global di atas.
+        source: '/u/:path*',
+        headers: [
+          { key: 'Permissions-Policy', value: 'camera=(self), microphone=(), geolocation=(), payment=(), usb=()' },
+        ],
+      },
     ];
   },
 };

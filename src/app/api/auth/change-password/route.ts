@@ -10,8 +10,9 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/auth/change-password - ganti password sendiri.
  *
- * Session/token aktif lain dicabut, tapi kredensial yang sedang dipakai untuk
- * request ini dibiarkan hidup agar pengguna tidak terlempar keluar seketika.
+ * Session web dan auth_sessions aktif lain dicabut, tapi kredensial yang sedang
+ * dipakai untuk request ini dibiarkan hidup agar pengguna tidak terlempar
+ * keluar seketika.
  */
 export const POST = handle(async (request: Request) => {
   const auth = await requireAuth(request);
@@ -50,7 +51,7 @@ export const POST = handle(async (request: Request) => {
       },
       data: { revokedAt: now },
     }),
-    prisma.refreshToken.updateMany({
+    prisma.authSession.updateMany({
       where: { userId: auth.user.id, revokedAt: null },
       data: { revokedAt: now },
     }),

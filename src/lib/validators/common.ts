@@ -1,6 +1,11 @@
 import { z } from 'zod';
 
-export const uuidSchema = z.string().uuid('Format ID tidak valid');
+/** ID integer auto-increment (skema DBML). Menerima string dari query/body. */
+export const idSchema = z.coerce
+  .number({ errorMap: () => ({ message: 'Format ID tidak valid' }) })
+  .int('Format ID tidak valid')
+  .min(1, 'Format ID tidak valid')
+  .max(Number.MAX_SAFE_INTEGER, 'Format ID tidak valid');
 
 export const paginationSchema = z.object({
   // Batas atas `page` menahan OFFSET astronomis: `?page=9e15` membuat Postgres

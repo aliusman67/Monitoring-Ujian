@@ -1,0 +1,72 @@
+# Kontrak API untuk Portal Web (sumber kebenaran frontend–backend)
+
+Seluruh endpoint memakai envelope `{ success: true, data, meta? }` /
+`{ success: false, error: { code, message, details? } }`. Paginasi: query
+`page`, `perPage`, `search`, `sortBy`, `sortDir`; meta `{ page, perPage, total, totalPages }`.
+ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
+(diambil dari cookie `exam_csrf`; helper `api` di `src/lib/api-client.ts` melakukannya).
+
+## Auth
+- `POST /api/auth/login` `{ identifier, password }` → `{ user: { id, username, name, email, role, avatarUrl, mustChangePassword }, csrfToken, expiresAt }`
+- `GET /api/auth/me` → profil + `role`, `nis`, `nip`, `classes: [{id,name,status}]`, `authStrategy`
+- `POST /api/auth/logout` `{ allDevices? }`; `POST /api/auth/change-password` `{ currentPassword, newPassword }`
+- `POST /api/auth/forgot-password` `{ identifier }`; `POST /api/auth/reset-password` `{ token, newPassword }`
+
+## Dashboard
+- `GET /api/dashboard/overview` → `{ role, cards: [{ key, label, value, hint? }], ongoing: QuizRingkas[], upcoming: QuizRingkas[] }`
+  `QuizRingkas = { id, title, status, scheduledStartAt, scheduledEndAt, participantCount }`
+
+## Users (admin)
+- `GET /api/users?page&perPage&search&role&status` → `[{ id, username, name, email, role, status, nis?, nip?, classes: [{ id, name }], createdAt }]`
+- `POST /api/users` `{ role: 'admin'|'guru'|'siswa', name, username?, email?, password, nis?, nip?, classId?, phone?, gender? }` (username default = nis/nip untuk guru/siswa)
+- `GET /api/users/{id}`; `PATCH /api/users/{id}` (field sama, opsional; `status` untuk aktif/nonaktif); `DELETE /api/users/{id}` = nonaktifkan (`?hard=true` menolak bila ada riwayat ujian)
+- `POST /api/users/import` multipart `file` + query `role`; `GET /api/users/template?role=` → blob xlsx
+
+## Kelas & tahun ajaran (admin)
+- `GET /api/academic-years` → `[{ id, name, isActive, classCount }]`; `POST /api/academic-years` `{ name }`; `PATCH /api/academic-years/{id}/activate`
+- `GET /api/classes?page&search&academicYearId&status` → `[{ id, name, status, academicYear: { id, name }, studentCount }]`
+- `POST /api/classes` `{ name, academicYearId }` atau batch `{ classes: [{ name, academicYearId }] }`
+- `PATCH /api/classes/{id}` `{ name?, status? }`
+- `GET /api/classes/{id}/students` → `[{ siswaId, userId, nis, name, gender }]`
+- `POST /api/classes/{id}/students` `{ studentIds: number[] }`; `DELETE /api/classes/{id}/students?studentId=`
+
+## Bank soal (guru/admin)
+- `GET /api/question-groups?page&search&status` → `[{ id, title, description, status, creator: { id, name }, questionCount, createdAt }]`
+- `POST /api/question-groups` `{ title, description? }`; `PATCH /api/question-groups/{id}` `{ title?, description?, status? }`; `DELETE` 409 bila masih berisi soal
+- `GET /api/questions?page&search&groupId&type` → `[{ id, content, type, points, group: { id, title }, optionCount, createdAt }]`
+- `GET /api/questions/{id}` → + `options: [{ id, optionLabel, optionText, isCorrect }]`, `explanation`, `imageUrl`
+- `POST /api/questions` / `PUT /api/questions/{id}` `{ questionGroupId, type: 'multiple_choice'|'essay', content, points, explanation?, imageUrl?, options?: [{ optionLabel, optionText, isCorrect }] }` (essay: tanpa options; MC: tepat satu isCorrect)
+- `DELETE /api/questions/{id}`; `GET /api/questions/template` blob; `POST /api/questions/import` multipart `file` + `groupId`
+
+## Quiz (guru/admin)
+- `GET /api/quizzes?page&search&status` → `[{ id, title, status, scheduledStartAt, scheduledEndAt, maxViolations, passingScore, participantCount, creator: { id, name } }]`
+- `GET /api/quizzes/{id}` → detail draft: + `targets: [{ id, classId?, studentId?, class?: { id, name }, student?: { id, nis, name } }]`, `questions: [{ id, sourceQuestionId, questionOrder, type, content, points }]`, flag perlindungan
+- `POST /api/quizzes` & `PATCH /api/quizzes/{id}` `{ title, description?, scheduledStartAt, scheduledEndAt, maxViolations, randomizeQuestions, randomizeAnswers, passingScore, showResultToStudent, targets: [{ classId } | { studentId }][], questions: [{ sourceQuestionId, points? }][] }`
+- Konflik jadwal saat create/PATCH/publish → 409 `details: { conflicts: [{ id, title, scheduledStartAt, scheduledEndAt }] }`
+- `POST /api/quizzes/{id}/publish` / `/start` / `/end`; `DELETE /api/quizzes/{id}` (draft = hapus, terpublish = batal)
+- `GET /api/quizzes/{id}/waiting-room` → `{ quiz, counts: { invited, joined, inProgress, total }, participants: [{ id, user: { id, name, username }, classId, status, joinedAt }] }`
+- `GET /api/quizzes/{id}/monitor/stream` penuh (12 koneksi) → 409 CONFLICT.
+- `GET /api/quizzes/{id}/monitor` → `{ quiz, participants: [{ id, user, className, status, score (number|null), violationCount, lastViolationAt, lastSeenAt, answeredCount, correctCount }], violationTotals: [{ code, label, category, count }] }`
+- `GET /api/quizzes/{id}/monitor/stream` → SSE event: `connected`, `quiz.started`, `quiz.ended`, `participant.joined|started|submitted|kicked|terminated|heartbeat`, `violation.recorded` (payload int ids)
+- `GET /api/quizzes/{id}/participants/{participantId}` → detail + timeline pelanggaran `[{ id, typeCode, label, category, action, occurredAt, metadata }]` + answers
+- `POST /api/quizzes/{id}/participants/{participantId}/kick` `{ reason }`
+- `GET /api/quizzes/{id}/results` → `{ quiz, stats: { average, highest, lowest, passedCount, participantCount }, participants: [{ id, user, className, status, score|null, isPassed|null, violationCount, submittedAt, essayPending }] }`
+- `GET /api/quizzes/{id}/export?format=xlsx|csv&includeViolations&includeAnswers` → blob
+- Grading esai: `GET /api/quizzes/{id}/grading` → `[{ participantId, userName, nis, className, status, essayCount, gradedCount, pendingCount, score }]`;
+  `GET /api/quizzes/{id}/grading/{participantId}` → `{ participant, items: [{ answerId, position, type, content, points, answerText, selectedOptionLabel, pointsAwarded, isCorrect }] }`;
+  `PATCH /api/quizzes/{id}/grading/answers/{answerId}` `{ pointsAwarded, isCorrect? }` (answerId = string id bigint quiz_answers)
+
+## Siswa (web runner)
+- `GET /api/student/quizzes` → `[{ participantId, status, action: 'join'|'wait'|'continue'|'view_result'|'locked', quiz: { id, title, description, status, scheduledStartAt, scheduledEndAt, maxViolations } }]`
+- Akses halaman: `/api/users` dan `/api/classes` (beserta roster) hanya role admin; guru memakai endpoint quiz/questions/monitor.
+- `POST /api/student/participants/{participantId}/join` → participant (invited→joined)
+- `POST /api/student/participants/{participantId}/start` → `{ participant, serverTime }` (membuat baris jawaban bila belum)
+- `GET /api/student/participants/{participantId}/questions` → `{ quiz: { id, title, scheduledEndAt, showResultToStudent }, items: [{ quizQuestionId, position, type, content, imageUrl, points, options: [{ id, optionLabel, optionText, imageUrl }], saved: { selectedOptionId, answerText } }] }` (urutan = position peserta; TANPA isCorrect)
+- `POST /api/student/participants/{participantId}/answers` `{ answers: [{ quizQuestionId, selectedOptionId?, answerText? }] }` → `{ saved, rejected }`
+- `POST /api/student/participants/{participantId}/heartbeat` → `{ status, serverTime, remainingSeconds }`
+- `POST /api/student/participants/{participantId}/violations` `{ violations: [{ typeCode, clientEventId?, occurredAt?, metadata? }] }` → `{ recorded }`
+- `POST /api/student/participants/{participantId}/submit` `{ answers? }` → hasil ringkas
+- `GET /api/student/participants/{participantId}/result` → `{ participant, quiz, items: [...jawaban + kunci + explanation] , score, isPassed }` (di-gate showResultToStudent & status quiz)
+
+## Kode error yang perlu ditangani form
+`VALIDATION_ERROR` (details per-field), `CONFLICT` (unik / bentrok jadwal dengan `details.conflicts`), `FORBIDDEN`, `UNAUTHORIZED`, `NOT_FOUND`, `RATE_LIMITED`.

@@ -18,11 +18,11 @@ async function main() {
   const secret = process.env.API_SIGNATURE_SECRET!;
   const authJwt = {
     strategy: 'jwt' as const,
-    user: { id: 'u-1', email: 'a@b.c', fullName: 'T', role: 'STUDENT' as never },
+    user: { id: 1, username: 'u-1', name: 'T', role: 'siswa' as const, avatarUrl: null },
   };
   const authSession = {
     strategy: 'session' as const,
-    user: { id: 'u-2', email: 'a@b.c', fullName: 'T', role: 'STUDENT' as never },
+    user: { id: 2, username: 'u-2', name: 'T', role: 'siswa' as const, avatarUrl: null },
   };
 
   let pass = 0;

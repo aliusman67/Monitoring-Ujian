@@ -1,8 +1,8 @@
-import { Role } from '@prisma/client';
 import { prisma } from './prisma';
 import { ApiError } from './http';
 import { verifyAccessToken } from './jwt';
 import { assertCsrf, resolveSession, type SessionUser } from './session';
+import { RoleName, STAFF_ROLES } from './roles';
 
 /**
  * Resolver auth terpadu untuk kedua jalur:
@@ -21,26 +21,16 @@ export interface AuthContext {
   sessionId?: string;
 }
 
-const STAFF_ROLES: Role[] = [Role.ADMIN, Role.TEACHER];
-
 /**
  * Cache profil user jalur-Bearer.
  *
  * Setiap request terautentikasi (heartbeat tiap 15 detik dari 1200+ siswa,
  * autosave, violations) dulu selalu memukul `user.findUnique` hanya untuk
- * membaca baris yang sama berulang-ulang. Pada 1231 siswa itu ±80-100 query/s
- * HANYA untuk auth - separuh beban pool koneksi. TTL pendek (30 dtk, plus
- * cache negatif 10 dtk) menekan itu tanpa mengorbankan banyak hal:
- *
- *   - Token access memang baru kedaluwarsa setelah 30 MENIT, jadi jendela
- *     30 detik di belakang status nonaktif adalah kompromi yang sangat kecil
- *     dibanding umur token itu sendiri.
- *   - Pencabutan lewat PATCH /api/users/{id}, reset password, dan logout
- *     memanggil invalidateUserCache() - jalur-1 (cookie session) tidak di-cache
- *     karena jumlah penggunanya kecil (guru/admin) dan sudah dicek per request.
- *
- * Pada multi-instance cache bersifat per-proses: invalidasi lintas instance
- * menunggu TTL. Untuk skala ribuan siswa, ini trade-off yang benar.
+ * membaca baris yang sama berulang-ulang. TTL pendek (30 dtk, plus cache
+ * negatif 10 dtk) menekan beban pool koneksi tanpa mengorbankan banyak hal:
+ * token access baru kedaluwarsa setelah 30 menit, dan pencabutan eksplisit
+ * tetap memanggil invalidateUserCache(). Jalur cookie tidak di-cache karena
+ * jumlah penggunanya kecil dan sudah dicek per request.
  */
 const USER_CACHE_TTL_MS = 30_000;
 const USER_CACHE_NEGATIVE_TTL_MS = 10_000;
@@ -55,8 +45,8 @@ const globalForUserCache = globalThis as unknown as { __bearerUserCache?: Map<st
 const bearerUserCache: Map<string, CachedBearerUser> = (globalForUserCache.__bearerUserCache ??= new Map());
 
 /** Buang cache profil user - panggil setiap kali status akun berubah. */
-export function invalidateUserCache(userId: string): void {
-  bearerUserCache.delete(userId);
+export function invalidateUserCache(userId: number | string): void {
+  bearerUserCache.delete(String(userId));
 }
 
 function cacheSweep() {
@@ -67,23 +57,34 @@ function cacheSweep() {
   }
 }
 
-async function loadBearerUser(userId: string): Promise<SessionUser | null> {
-  const hit = bearerUserCache.get(userId);
+async function loadBearerUser(userId: number): Promise<SessionUser | null> {
+  const key = String(userId);
+  const hit = bearerUserCache.get(key);
   if (hit && hit.expiresAt > Date.now()) return hit.user;
 
   // JWT bersifat stateless, jadi status aktif user tetap harus dicek ke DB -
   // kalau tidak, user yang baru dinonaktifkan masih bisa memakai token lamanya.
   const user = await prisma.user.findUnique({
     where: { id: userId },
-    select: { id: true, email: true, fullName: true, role: true, isActive: true },
+    select: {
+      id: true,
+      username: true,
+      name: true,
+      avatarUrl: true,
+      status: true,
+      role: { select: { name: true } },
+    },
   });
 
-  const value: SessionUser | null =
-    user && user.isActive
-      ? { id: user.id, email: user.email, fullName: user.fullName, role: user.role }
-      : null;
+  let value: SessionUser | null = null;
+  if (user && user.status === 'active') {
+    const role = user.role.name as SessionUser['role'];
+    if (role === RoleName.ADMIN || role === RoleName.TEACHER || role === RoleName.STUDENT) {
+      value = { id: user.id, username: user.username, name: user.name, role, avatarUrl: user.avatarUrl };
+    }
+  }
 
-  bearerUserCache.set(userId, {
+  bearerUserCache.set(key, {
     user: value,
     expiresAt: Date.now() + (value ? USER_CACHE_TTL_MS : USER_CACHE_NEGATIVE_TTL_MS),
   });
@@ -101,7 +102,10 @@ async function fromBearer(request: Request): Promise<AuthContext | null> {
   const claims = await verifyAccessToken(token);
   if (!claims) return null;
 
-  const user = await loadBearerUser(claims.sub);
+  const userId = Number.parseInt(claims.sub, 10);
+  if (!Number.isInteger(userId) || userId <= 0) return null;
+
+  const user = await loadBearerUser(userId);
   if (!user) return null;
 
   return { strategy: 'jwt', user };
@@ -128,7 +132,7 @@ export async function requireAuth(request: Request): Promise<AuthContext> {
   return auth;
 }
 
-export async function requireRole(request: Request, ...roles: Role[]): Promise<AuthContext> {
+export async function requireRole(request: Request, ...roles: RoleName[]): Promise<AuthContext> {
   const auth = await requireAuth(request);
   if (!roles.includes(auth.user.role)) {
     throw ApiError.forbidden(`Endpoint ini hanya untuk role: ${roles.join(', ')}`);
@@ -138,7 +142,7 @@ export async function requireRole(request: Request, ...roles: Role[]): Promise<A
 
 /** Admin saja - manajemen pengguna, hapus/nonaktifkan, master data. */
 export function requireAdmin(request: Request): Promise<AuthContext> {
-  return requireRole(request, Role.ADMIN);
+  return requireRole(request, RoleName.ADMIN);
 }
 
 /** Admin atau guru - bank soal, quiz, monitoring. */
@@ -148,18 +152,18 @@ export function requireStaff(request: Request): Promise<AuthContext> {
 
 /** Siswa saja - endpoint pengerjaan quiz. */
 export function requireStudent(request: Request): Promise<AuthContext> {
-  return requireRole(request, Role.STUDENT);
+  return requireRole(request, RoleName.STUDENT);
 }
 
 export function isAdmin(auth: AuthContext): boolean {
-  return auth.user.role === Role.ADMIN;
+  return auth.user.role === RoleName.ADMIN;
 }
 
 /**
  * Guru hanya boleh menyentuh miliknya sendiri; admin bebas.
  * Dipakai pada quiz dan bank soal.
  */
-export function assertOwnerOrAdmin(auth: AuthContext, ownerId: string): void {
+export function assertOwnerOrAdmin(auth: AuthContext, ownerId: number): void {
   if (isAdmin(auth)) return;
   if (auth.user.id !== ownerId) {
     throw ApiError.forbidden('Anda hanya dapat mengelola data yang Anda buat sendiri');

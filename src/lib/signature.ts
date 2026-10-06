@@ -252,7 +252,7 @@ export async function assertSignedRequest(request: Request, auth: AuthContext): 
   }
 
   // --- replay --------------------------------------------------------------
-  const scope = keyId || auth.user.id;
+  const scope = keyId || String(auth.user.id);
   if (!(await claimNonce(scope, nonce, skewMs * 2 + 60_000))) {
     invalid('Nonce sudah pernah dipakai - request ini replay', mustHaveSignature);
     return;

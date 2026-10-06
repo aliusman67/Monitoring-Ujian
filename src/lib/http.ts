@@ -85,8 +85,27 @@ export interface PageMeta {
   totalPages: number;
 }
 
+/**
+ * NextResponse.json melempar TypeError untuk BigInt (id `violations` dan
+ * `quiz_answers`) dan mengirim Decimal sebagai objek internal decimal.js.
+ * Konversi rekursif BigInt/Decimal -> number menjaga seluruh envelope aman
+ * dikirim ke klien tanpa setiap route harus mengingatnya.
+ */
+function serializePayload(value: unknown): unknown {
+  if (typeof value === 'bigint') return Number(value);
+  if (value instanceof Prisma.Decimal) return Number(value);
+  if (value instanceof Date) return value;
+  if (Array.isArray(value)) return value.map(serializePayload);
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [key, item] of Object.entries(value)) out[key] = serializePayload(item);
+    return out;
+  }
+  return value;
+}
+
 export function ok<T>(data: T, meta?: Record<string, unknown>, init?: ResponseInit) {
-  return NextResponse.json({ success: true, data, ...(meta ? { meta } : {}) }, init);
+  return NextResponse.json(serializePayload({ success: true, data, ...(meta ? { meta } : {}) }), init);
 }
 
 export function created<T>(data: T, meta?: Record<string, unknown>) {
@@ -98,12 +117,12 @@ export function noContent() {
 }
 
 export function paginated<T>(items: T[], meta: PageMeta) {
-  return NextResponse.json({ success: true, data: items, meta });
+  return NextResponse.json(serializePayload({ success: true, data: items, meta }));
 }
 
 export function errorResponse(code: ApiErrorCode, message: string, details?: unknown) {
   return NextResponse.json(
-    { success: false, error: { code, message, ...(details ? { details } : {}) } },
+    serializePayload({ success: false, error: { code, message, ...(details ? { details } : {}) } }),
     { status: STATUS_BY_CODE[code] },
   );
 }
@@ -222,15 +241,15 @@ export function userAgent(request: Request): string | undefined {
   return request.headers.get('user-agent')?.slice(0, 500) ?? undefined;
 }
 
-const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const ID_RE = /^[1-9][0-9]{0,14}$/;
 
 /**
  * Validasi parameter dinamis route (`{id}`, `{participantId}`) sebelum masuk
- * ke Prisma. Tanpa ini, nilai bukan-UUID memicu P2023 yang berakhir sebagai
+ * ke Prisma. Tanpa ini, nilai bukan-angka memicu P2023 yang berakhir sebagai
  * 500 - membanjiri log dan mudah dipakai untuk noise. Bentuk 404 dipilih agar
  * tidak memberi sinyal berbeda dari ID yang memang tidak ada.
  */
-export function assertUuid(value: string, message = 'Data tidak ditemukan'): string {
-  if (!UUID_RE.test(value)) throw ApiError.notFound(message);
-  return value;
+export function assertId(value: string, message = 'Data tidak ditemukan'): number {
+  if (!ID_RE.test(value)) throw ApiError.notFound(message);
+  return Number(value);
 }

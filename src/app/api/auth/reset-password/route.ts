@@ -10,7 +10,7 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/auth/reset-password - pakai token dari email untuk menyetel password baru.
  *
- * Setelah berhasil, seluruh session dan refresh token milik user dicabut:
+ * Setelah berhasil, seluruh session web dan auth_sessions milik user dicabut:
  * reset password biasanya dilakukan karena akun diduga disusupi, jadi perangkat
  * lain tidak boleh tetap login.
  */
@@ -31,7 +31,7 @@ export const POST = handle(async (request: Request) => {
     throw ApiError.unprocessable('Token reset tidak valid atau sudah kedaluwarsa');
   }
 
-  const passwordHash = await hashPassword(body.password);
+  const passwordHash = await hashPassword(body.newPassword);
   const now = new Date();
 
   await prisma.$transaction([
@@ -47,7 +47,7 @@ export const POST = handle(async (request: Request) => {
       where: { userId: record.userId, revokedAt: null },
       data: { revokedAt: now },
     }),
-    prisma.refreshToken.updateMany({
+    prisma.authSession.updateMany({
       where: { userId: record.userId, revokedAt: null },
       data: { revokedAt: now },
     }),

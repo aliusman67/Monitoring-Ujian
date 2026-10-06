@@ -1,0 +1,201 @@
+/** Tipe bentuk data sesuai docs/WEB_CONTRACT.md (quiz & monitoring). */
+
+export interface QuizListItem {
+  id: number;
+  title: string;
+  status: string;
+  scheduledStartAt?: string | null;
+  scheduledEndAt?: string | null;
+  maxViolations?: number;
+  passingScore?: number;
+  participantCount?: number;
+  creator?: { id: number; name: string };
+}
+
+export interface QuizTarget {
+  id: number;
+  classId?: number | null;
+  studentId?: number | null;
+  class?: { id: number; name: string } | null;
+  student?: { id: number; nis: string; name: string } | null;
+}
+
+export interface QuizQuestionRef {
+  id: number;
+  sourceQuestionId: number;
+  questionOrder: number;
+  type: string;
+  content: string;
+  points: number;
+}
+
+/** GET /api/quizzes/{id} — detail draft lengkap. */
+export interface QuizDetail extends QuizListItem {
+  description?: string | null;
+  randomizeQuestions?: boolean;
+  randomizeAnswers?: boolean;
+  showResultToStudent?: boolean;
+  targets?: QuizTarget[];
+  questions?: QuizQuestionRef[];
+}
+
+/** Body POST/PATCH /api/quizzes. */
+export interface QuizSaveBody {
+  title: string;
+  description?: string;
+  scheduledStartAt: string;
+  scheduledEndAt: string;
+  maxViolations: number;
+  randomizeQuestions: boolean;
+  randomizeAnswers: boolean;
+  passingScore: number;
+  showResultToStudent: boolean;
+  targets: Array<{ classId?: number; studentId?: number }>;
+  questions: Array<{ sourceQuestionId: number; points?: number }>;
+}
+
+/** 409 CONFLICT details.conflicts (bentrok jadwal). */
+export interface ScheduleConflict {
+  id: number;
+  title: string;
+  scheduledStartAt: string;
+  scheduledEndAt: string;
+}
+
+export interface WaitingRoomParticipant {
+  id: number;
+  user: { id: number; name: string; username: string };
+  classId?: number | null;
+  status: string;
+  joinedAt?: string | null;
+}
+
+export interface WaitingRoomData {
+  quiz: QuizListItem;
+  counts: { invited: number; joined: number; total: number };
+  participants: WaitingRoomParticipant[];
+}
+
+export interface MonitorParticipant {
+  id: number;
+  user: { id: number; name: string; username?: string; nis?: string };
+  className?: string | null;
+  status: string;
+  score: number | null;
+  violationCount: number;
+  lastViolationAt?: string | null;
+  lastSeenAt?: string | null;
+  answeredCount?: number;
+  correctCount?: number;
+}
+
+export interface ViolationTotal {
+  code: string;
+  label: string;
+  category?: string;
+  count: number;
+}
+
+export interface MonitorData {
+  quiz: QuizListItem;
+  participants: MonitorParticipant[];
+  violationTotals: ViolationTotal[];
+}
+
+export interface ViolationTimelineItem {
+  id: number;
+  typeCode: string;
+  label: string;
+  category?: string;
+  action?: string | null;
+  occurredAt: string;
+  metadata?: Record<string, unknown> | null;
+}
+
+export interface ParticipantDetail {
+  id: number;
+  user?: { id: number; name: string; username?: string; nis?: string };
+  className?: string | null;
+  status: string;
+  score?: number | null;
+  violationCount?: number;
+  violations?: ViolationTimelineItem[];
+  timeline?: ViolationTimelineItem[];
+  answers?: unknown[];
+}
+
+export interface ResultParticipant {
+  id: number;
+  user: { id: number; name: string; nis?: string; username?: string };
+  className?: string | null;
+  status: string;
+  score: number | null;
+  isPassed: boolean | null;
+  violationCount?: number;
+  submittedAt?: string | null;
+  essayPending?: number | boolean;
+}
+
+export interface ResultsData {
+  quiz: QuizListItem;
+  stats: {
+    average: number | null;
+    highest: number | null;
+    lowest: number | null;
+    passedCount: number;
+    participantCount: number;
+  };
+  participants: ResultParticipant[];
+}
+
+export interface GradingQueueItem {
+  participantId: number;
+  userName: string;
+  nis?: string;
+  className?: string | null;
+  status: string;
+  essayCount: number;
+  gradedCount: number;
+  pendingCount: number;
+  score: number | null;
+}
+
+export interface GradingItem {
+  /** id BigInt quiz_answers — datang sebagai string dari API. */
+  answerId: string;
+  position: number;
+  type: string;
+  content: string;
+  points: number;
+  answerText?: string | null;
+  selectedOptionLabel?: string | null;
+  pointsAwarded?: number | null;
+  isCorrect?: boolean | null;
+}
+
+export interface GradingParticipantData {
+  participant: {
+    id: number;
+    user?: { id: number; name: string; nis?: string };
+    className?: string | null;
+    status: string;
+    score?: number | null;
+  };
+  items: GradingItem[];
+}
+
+export interface ClassOption {
+  id: number;
+  name: string;
+  status?: string;
+  academicYear?: { id: number; name: string };
+  studentCount?: number;
+}
+
+export interface ClassStudent {
+  siswaId: number;
+  userId: number;
+  nis: string;
+  name: string;
+  gender?: string | null;
+}

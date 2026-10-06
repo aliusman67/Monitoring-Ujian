@@ -1,130 +1,110 @@
-import { QuizStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, assertUuid, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, assertId, handle, ok, parseBody } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
+import { z } from 'zod';
 import { writeAudit } from '@/lib/audit';
-import { invalidateQuizPayload } from '@/lib/services/quiz-payload';
-import { syncQuizQuestionsSchema } from '@/lib/validators/quiz';
 
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: Promise<{ id: string }> };
+const replaceSchema = z.object({
+  questions: z
+    .array(
+      z.object({
+        sourceQuestionId: z.number().int().min(1),
+        points: z.coerce.number().min(0.25).max(1000).optional(),
+      }),
+    )
+    .min(1, 'Pilih minimal satu soal')
+    .max(200),
+});
 
-/** GET /api/quizzes/{id}/questions - susunan soal beserta bobotnya. */
-export const GET = handle(async (request: Request, { params }: RouteContext) => {
+/** GET /api/quizzes/{id}/questions - susunan soal (snapshot) sebuah quiz. */
+export const GET = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(request);
-  const { id } = await params;
-  assertUuid(id, 'Quiz tidak ditemukan');
+  const { id } = await context.params;
+  const quizId = assertId(id);
 
-  const quiz = await prisma.quiz.findUnique({
-    where: { id },
-    select: { id: true, createdById: true },
+  const quiz = await prisma.quiz.findUniqueOrThrow({
+    where: { id: quizId },
+    select: { id: true, createdBy: true },
   });
-  if (!quiz) throw ApiError.notFound('Quiz tidak ditemukan');
-  assertOwnerOrAdmin(auth, quiz.createdById);
+  assertOwnerOrAdmin(auth, quiz.createdBy);
 
   const questions = await prisma.quizQuestion.findMany({
-    where: { quizId: id },
-    orderBy: { orderIndex: 'asc' },
+    where: { quizId },
     select: {
       id: true,
-      orderIndex: true,
+      sourceQuestionId: true,
+      questionOrder: true,
+      type: true,
+      content: true,
       points: true,
-      question: {
-        select: {
-          id: true,
-          text: true,
-          type: true,
-          difficulty: true,
-          imageUrl: true,
-          subject: { select: { id: true, code: true, name: true } },
-          options: {
-            orderBy: { orderIndex: 'asc' },
-            select: { id: true, label: true, text: true, isCorrect: true },
-          },
-        },
+      options: {
+        select: { id: true, optionLabel: true, optionText: true, isCorrect: true },
+        orderBy: { optionLabel: 'asc' },
       },
     },
+    orderBy: { questionOrder: 'asc' },
   });
 
-  return ok({
-    questions,
-    totalQuestions: questions.length,
-    totalPoints: questions.reduce((sum, q) => sum + q.points, 0),
-  });
+  return ok(questions.map((question) => ({ ...question, points: Number(question.points) })));
 });
 
 /**
- * PUT /api/quizzes/{id}/questions - ganti seluruh susunan soal sekaligus.
- *
- * Replace-all dipilih ketimbang add/remove per item karena urutan soal ikut
- * ditentukan di sini; frontend cukup mengirim daftar final hasil drag-and-drop.
+ * PUT /api/quizzes/{id}/questions - ganti susunan soal (hanya draft/scheduled).
+ * Snapshot disalin ulang dari bank soal; setelah publish endpoint ini menolak.
  */
-export const PUT = handle(async (request: Request, { params }: RouteContext) => {
+export const PUT = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(request);
-  const { id } = await params;
-  assertUuid(id, 'Quiz tidak ditemukan');
-  const body = await parseBody(request, syncQuizQuestionsSchema);
+  const { id } = await context.params;
+  const quizId = assertId(id);
+  const body = await parseBody(request, replaceSchema);
 
-  const quiz = await prisma.quiz.findUnique({
-    where: { id },
-    select: { id: true, createdById: true, status: true },
+  const existing = await prisma.quiz.findUniqueOrThrow({
+    where: { id: quizId },
+    select: { id: true, status: true, createdBy: true },
   });
-  if (!quiz) throw ApiError.notFound('Quiz tidak ditemukan');
-  assertOwnerOrAdmin(auth, quiz.createdById);
-
-  if (quiz.status === QuizStatus.ONGOING || quiz.status === QuizStatus.COMPLETED) {
-    throw ApiError.conflict(
-      `Soal tidak dapat diubah saat quiz berstatus ${quiz.status}`,
-    );
+  assertOwnerOrAdmin(auth, existing.createdBy);
+  if (existing.status === 'ongoing' || existing.status === 'completed') {
+    throw ApiError.conflict('Susunan soal tidak dapat diubah setelah quiz berlangsung');
   }
 
-  const questionIds = body.questions.map((q) => q.questionId);
-  if (new Set(questionIds).size !== questionIds.length) {
-    throw ApiError.unprocessable('Terdapat soal yang dipilih lebih dari sekali');
-  }
-
-  const questions = await prisma.question.findMany({
-    where: { id: { in: questionIds }, isActive: true },
-    select: { id: true, points: true },
+  const sources = await prisma.question.findMany({
+    where: { id: { in: body.questions.map((pick) => pick.sourceQuestionId) } },
+    select: { id: true, type: true, content: true, points: true, explanation: true, imageUrl: true },
   });
-  if (questions.length !== questionIds.length) {
-    throw ApiError.unprocessable('Terdapat soal yang tidak ditemukan atau sudah nonaktif');
-  }
-  const pointsById = new Map(questions.map((q) => [q.id, q.points]));
+  const sourceById = new Map(sources.map((source) => [source.id, source]));
 
-  await prisma.$transaction([
-    prisma.quizQuestion.deleteMany({ where: { quizId: id } }),
-    prisma.quizQuestion.createMany({
-      data: body.questions.map((q, index) => ({
-        quizId: id,
-        questionId: q.questionId,
-        orderIndex: index,
-        points: q.points ?? pointsById.get(q.questionId) ?? 1,
-      })),
-    }),
-  ]);
-
-  // Susunan berubah -> payload cache per-quiz harus dibangun ulang.
-  invalidateQuizPayload(id);
+  await prisma.$transaction(async (tx) => {
+    await tx.quizQuestion.deleteMany({ where: { quizId } });
+    let order = 1;
+    for (const pick of body.questions) {
+      const source = sourceById.get(pick.sourceQuestionId);
+      if (!source) throw ApiError.unprocessable(`Soal id ${pick.sourceQuestionId} tidak ditemukan`);
+      await tx.quizQuestion.create({
+        data: {
+          quizId,
+          sourceQuestionId: source.id,
+          type: source.type,
+          content: source.content,
+          explanation: source.explanation,
+          imageUrl: source.imageUrl,
+          points: pick.points ?? Number(source.points),
+          questionOrder: order,
+        },
+      });
+      order += 1;
+    }
+  });
 
   writeAudit({
     actorId: auth.user.id,
     action: 'quiz.questions_sync',
     entityType: 'quiz',
-    entityId: id,
-    metadata: { questionCount: body.questions.length },
+    entityId: quizId,
+    metadata: { count: body.questions.length },
     request,
   });
 
-  const totalPoints = body.questions.reduce(
-    (sum, q) => sum + (q.points ?? pointsById.get(q.questionId) ?? 1),
-    0,
-  );
-
-  return ok({
-    message: 'Susunan soal diperbarui',
-    totalQuestions: body.questions.length,
-    totalPoints,
-  });
+  return ok({ message: 'Susunan soal disimpan' });
 });

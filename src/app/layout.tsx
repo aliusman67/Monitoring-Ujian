@@ -1,17 +1,18 @@
+import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
+import { Inter } from 'next/font/google';
+import './globals.css';
 
-export const metadata = {
-  title: 'Exam Monitoring API',
-  description: 'Backend API aplikasi monitoring ujian',
+const inter = Inter({ subsets: ['latin'], variable: '--font-inter', display: 'swap' });
+
+export const metadata: Metadata = {
+  title: 'Quizkan — Portal Ujian Online',
+  description: 'Portal administrasi dan monitoring kegiatan ujian sekolah.',
 };
 
-/**
- * Root layout minimal. Proyek ini backend-only; layout tetap diperlukan karena
- * App Router mewajibkannya meskipun tidak ada halaman yang dirender.
- */
 export default function RootLayout({ children }: { children: ReactNode }) {
   return (
-    <html lang="id">
+    <html lang="id" className={inter.variable}>
       <body>{children}</body>
     </html>
   );

@@ -1,156 +1,138 @@
-import { Prisma, Role } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, buildPageMeta, created, handle, paginated, parseBody, parseQuery } from '@/lib/http';
-import { requireAdmin, requireStaff } from '@/lib/auth';
+import { buildPageMeta, created, handle, paginated, parseBody, parseQuery } from '@/lib/http';
+import { requireAdmin } from '@/lib/auth';
 import { hashPassword } from '@/lib/crypto';
-import { writeAudit } from '@/lib/audit';
-import { skipTake } from '@/lib/validators/common';
 import { createUserSchema, listUsersSchema } from '@/lib/validators/user';
+import { roleId, roleIds } from '@/lib/services/role-lookup';
+import { RoleName } from '@/lib/roles';
+import { writeAudit } from '@/lib/audit';
+import type { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
 
-/** Kolom yang boleh dipakai untuk sortir; selain ini jatuh ke createdAt. */
-const SORTABLE = new Set(['fullName', 'email', 'createdAt', 'lastLoginAt']);
-
-/** Field aman untuk dikirim ke klien - sengaja tanpa passwordHash. */
-const userSelect = {
+const USER_SELECT = {
   id: true,
+  username: true,
+  name: true,
   email: true,
-  fullName: true,
-  role: true,
-  nis: true,
-  nip: true,
   phone: true,
   gender: true,
   avatarUrl: true,
-  isActive: true,
-  mustChangePw: true,
-  lastLoginAt: true,
-  deactivatedAt: true,
+  status: true,
   createdAt: true,
-  updatedAt: true,
-  enrollments: {
-    select: { classroom: { select: { id: true, name: true, gradeLevel: true, academicYear: true } } },
+  role: { select: { name: true } },
+  siswa: {
+    select: {
+      nis: true,
+      studentClasses: { select: { class: { select: { id: true, name: true } } } },
+    },
   },
+  guru: { select: { nip: true } },
 } satisfies Prisma.UserSelect;
 
-/**
- * GET /api/users - daftar pengguna untuk halaman manajemen.
- *
- * Pencarian menyapu nama, email, NIS, dan NIP sekaligus agar admin tidak perlu
- * tahu di kolom mana kata kunci tersimpan.
- */
+function toUserDto(user: Prisma.UserGetPayload<{ select: typeof USER_SELECT }>) {
+  const { role, siswa, guru, ...rest } = user;
+  return {
+    ...rest,
+    role: role.name,
+    nis: siswa?.nis ?? null,
+    nip: guru?.nip ?? null,
+    classes: siswa?.studentClasses.map((entry) => entry.class) ?? [],
+  };
+}
+
+/** GET /api/users - daftar pengguna (admin). */
 export const GET = handle(async (request: Request) => {
-  await requireStaff(request);
+  await requireAdmin(request);
   const query = parseQuery(request, listUsersSchema);
 
+  const ids = await roleIds();
   const where: Prisma.UserWhereInput = {
-    ...(query.role ? { role: query.role } : {}),
-    ...(query.isActive !== undefined ? { isActive: query.isActive } : {}),
-    // Filter kelas lewat relasi enrollment agar tetap bekerja untuk siswa di banyak kelas.
-    ...(query.classroomId ? { enrollments: { some: { classroomId: query.classroomId } } } : {}),
+    ...(query.role ? { roleId: ids[query.role] } : {}),
+    ...(query.status ? { status: query.status } : {}),
+    ...(query.classId
+      ? { siswa: { studentClasses: { some: { classId: query.classId } } } }
+      : {}),
     ...(query.search
       ? {
           OR: [
-            { fullName: { contains: query.search, mode: 'insensitive' } },
+            { name: { contains: query.search, mode: 'insensitive' } },
+            { username: { contains: query.search, mode: 'insensitive' } },
             { email: { contains: query.search, mode: 'insensitive' } },
-            { nis: { contains: query.search, mode: 'insensitive' } },
-            { nip: { contains: query.search, mode: 'insensitive' } },
+            { siswa: { nis: { contains: query.search, mode: 'insensitive' } } },
+            { guru: { nip: { contains: query.search, mode: 'insensitive' } } },
           ],
         }
       : {}),
   };
 
-  const sortBy = query.sortBy && SORTABLE.has(query.sortBy) ? query.sortBy : 'createdAt';
+  const SORTABLE: Record<string, Prisma.UserOrderByWithRelationInput> = {
+    name: { name: 'asc' },
+    username: { username: 'asc' },
+    createdAt: { createdAt: query.sortDir === 'asc' ? 'asc' : 'desc' },
+  };
+  const orderBy = SORTABLE[query.sortBy ?? ''] ?? SORTABLE.createdAt!;
 
   const [total, users] = await prisma.$transaction([
     prisma.user.count({ where }),
     prisma.user.findMany({
       where,
-      ...skipTake(query),
-      orderBy: { [sortBy]: query.sortDir },
-      select: userSelect,
+      select: USER_SELECT,
+      orderBy,
+      skip: (query.page - 1) * query.perPage,
+      take: query.perPage,
     }),
   ]);
 
-  // classrooms hanya relevan untuk siswa; staf tidak memiliki enrollment.
-  const items = users.map(({ enrollments, ...user }) => ({
-    ...user,
-    classrooms: user.role === Role.STUDENT ? enrollments.map((e) => e.classroom) : undefined,
-  }));
-
-  return paginated(items, buildPageMeta(query.page, query.perPage, total));
+  return paginated(users.map(toUserDto), buildPageMeta(query.page, query.perPage, total));
 });
 
-/**
- * POST /api/users - buat pengguna baru (admin).
- *
- * Bila password tidak dikirim, NIS (siswa) atau NIP (guru/admin) dipakai sebagai
- * password awal dan pengguna dipaksa menggantinya pada login pertama.
- */
+/** POST /api/users - buat akun admin/guru/siswa (admin). */
 export const POST = handle(async (request: Request) => {
   const auth = await requireAdmin(request);
   const body = await parseBody(request, createUserSchema);
 
-  const isStudent = body.role === Role.STUDENT;
-  const identifier = body.role === Role.STUDENT ? body.nis : body.nip;
-  const classroomId = body.role === Role.STUDENT ? body.classroomId : undefined;
+  const passwordHash = await hashPassword(body.password);
+  const username =
+    body.username ?? (body.role === RoleName.STUDENT ? body.nis! : body.nip!);
 
-  // Password opsional: fallback ke NIS/NIP lalu wajib diganti.
-  const autoGenerated = !body.password;
-  const plainPassword = body.password ?? identifier;
+  const targetRoleId = await roleId(body.role);
 
-  // Cek keunikan lebih dulu supaya pesan error spesifik, bukan P2002 generik.
-  const [emailClash, identifierClash] = await Promise.all([
-    prisma.user.findUnique({ where: { email: body.email }, select: { id: true } }),
-    isStudent
-      ? prisma.user.findUnique({ where: { nis: identifier }, select: { id: true } })
-      : prisma.user.findUnique({ where: { nip: identifier }, select: { id: true } }),
-  ]);
-  if (emailClash) throw ApiError.conflict('Email sudah terdaftar');
-  if (identifierClash) throw ApiError.conflict(isStudent ? 'NIS sudah terdaftar' : 'NIP sudah terdaftar');
+  const user = await prisma.$transaction(async (tx) => {
+    const createdUser = await tx.user.create({
+      data: {
+        roleId: targetRoleId,
+        name: body.name,
+        username,
+        email: body.email,
+        passwordHash,
+        phone: body.phone,
+        gender: body.gender,
+        avatarUrl: body.avatarUrl,
+      },
+      select: USER_SELECT,
+    });
 
-  if (classroomId) {
-    const classroom = await prisma.classroom.findUnique({ where: { id: classroomId }, select: { id: true } });
-    if (!classroom) throw ApiError.notFound('Kelas tidak ditemukan');
-  }
+    if (body.role === RoleName.STUDENT) {
+      const siswa = await tx.siswa.create({ data: { userId: createdUser.id, nis: body.nis! } });
+      if (body.classId) {
+        await tx.studentClass.create({ data: { studentId: siswa.id, classId: body.classId } });
+      }
+    } else {
+      await tx.guru.create({ data: { userId: createdUser.id, nip: body.nip! } });
+    }
 
-  const passwordHash = await hashPassword(plainPassword);
-
-  const newUser = await prisma.user.create({
-    data: {
-      email: body.email,
-      fullName: body.fullName,
-      role: body.role,
-      passwordHash,
-      mustChangePw: autoGenerated,
-      phone: body.phone ?? null,
-      gender: body.gender ?? null,
-      avatarUrl: body.avatarUrl ?? null,
-      nis: isStudent ? identifier : null,
-      nip: isStudent ? null : identifier,
-      // Siswa dengan classroomId langsung didaftarkan ke kelasnya.
-      ...(classroomId
-        ? { enrollments: { create: { classroom: { connect: { id: classroomId } } } } }
-        : {}),
-    },
-    select: userSelect,
+    return tx.user.findUniqueOrThrow({ where: { id: createdUser.id }, select: USER_SELECT });
   });
 
   writeAudit({
     actorId: auth.user.id,
     action: 'user.create',
     entityType: 'user',
-    entityId: newUser.id,
+    entityId: user.id,
     metadata: { role: body.role },
     request,
   });
 
-  const { enrollments, ...user } = newUser;
-  return created({
-    ...user,
-    classrooms: isStudent ? enrollments.map((e) => e.classroom) : undefined,
-    // initialPassword hanya dibocorkan saat password dibuat otomatis.
-    ...(autoGenerated ? { initialPassword: plainPassword } : {}),
-  });
+  return created(toUserDto(user));
 });

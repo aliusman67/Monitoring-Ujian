@@ -1,11 +1,13 @@
-export default function Home() {
-  return (
-    <main style={{ fontFamily: 'Arial, sans-serif', padding: 32, color: '#011E41' }}>
-      <h1 style={{ fontWeight: 700 }}>Exam Monitoring API</h1>
-      <p>Backend berjalan. Dokumentasi endpoint tersedia di README.md dan docs/API.md.</p>
-      <p>
-        Cek kesehatan layanan: <code>GET /api/health</code>
-      </p>
-    </main>
-  );
+import { redirect } from 'next/navigation';
+import { resolveSession } from '@/lib/session';
+import { homeForRole } from '@/lib/role-home';
+
+/**
+ * Akar aplikasi: lempar ke beranda sesuai sesi.
+ * siswa → /u, admin/guru → /dashboard, tanpa sesi → /login.
+ */
+export default async function RootPage() {
+  const session = await resolveSession();
+  if (!session) redirect('/login');
+  redirect(homeForRole(session.user.role));
 }

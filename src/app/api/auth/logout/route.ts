@@ -20,9 +20,9 @@ const bodySchema = z.object({
  * POST /api/auth/logout - melayani kedua jalur auth.
  *
  * Jalur session: mencabut baris `sessions` dan menghapus cookie.
- * Jalur JWT: mencabut refresh token yang dikirim (access token yang sudah
- * terbit tetap berlaku sampai kedaluwarsa - itu sifat JWT, karena itu TTL-nya
- * pendek).
+ * Jalur JWT: mencabut baris `auth_sessions` yang dikirim (access token yang
+ * sudah terbit tetap berlaku sampai kedaluwarsa - itu sifat JWT, karena itu
+ * TTL-nya pendek).
  */
 export const POST = handle(async (request: Request) => {
   // getAuth menolak request session tanpa header CSRF. Untuk logout itu terlalu
@@ -49,7 +49,7 @@ export const POST = handle(async (request: Request) => {
         where: { userId: auth.user.id, revokedAt: null },
         data: { revokedAt: new Date() },
       }),
-      prisma.refreshToken.updateMany({
+      prisma.authSession.updateMany({
         where: { userId: auth.user.id, revokedAt: null },
         data: { revokedAt: new Date() },
       }),
@@ -58,15 +58,17 @@ export const POST = handle(async (request: Request) => {
     const claims = await verifyRefreshToken(body.refreshToken);
     if (claims) {
       const separator = claims.jti.indexOf('.');
-      const tokenId = claims.jti.slice(0, separator);
+      const sessionId = Number.parseInt(claims.jti.slice(0, separator), 10);
       const rawToken = claims.jti.slice(separator + 1);
 
-      const stored = await prisma.refreshToken.findUnique({
-        where: { id: tokenId },
-        select: { id: true, tokenHash: true },
-      });
-      if (stored && safeEqual(hashToken(rawToken), stored.tokenHash)) {
-        await prisma.refreshToken.update({
+      const stored = Number.isInteger(sessionId)
+        ? await prisma.authSession.findUnique({
+            where: { id: sessionId },
+            select: { id: true, refreshTokenHash: true },
+          })
+        : null;
+      if (stored && safeEqual(hashToken(rawToken), stored.refreshTokenHash)) {
+        await prisma.authSession.update({
           where: { id: stored.id },
           data: { revokedAt: new Date() },
         });

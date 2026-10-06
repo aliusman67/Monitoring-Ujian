@@ -1,110 +1,84 @@
-import { ParticipantStatus } from '@prisma/client';
+import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { ApiError, assertUuid, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, assertId, handle, ok, parseBody } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
-import { assertSignedRequest } from '@/lib/signature';
-import { publish } from '@/lib/services/event-bus';
-import { finalizeParticipant, getOwnParticipant, TERMINAL_STATUSES } from '@/lib/services/participant';
+import {
+  assertOwnParticipant,
+  finalizeParticipant,
+  recomputeParticipantScore,
+} from '@/lib/services/participant';
 import { saveAnswers } from '@/lib/services/answers';
-import { submitQuizSchema } from '@/lib/validators/quiz';
+import { publish } from '@/lib/services/event-bus';
+import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
 
-type RouteContext = { params: Promise<{ participantId: string }> };
+const submitSchema = z.object({
+  /** Jawaban terakhir yang belum sempat ter-autosave. */
+  answers: z
+    .array(
+      z.object({
+        quizQuestionId: z.number().int().min(1),
+        selectedOptionId: z.number().int().min(1).nullable().optional(),
+        answerText: z.string().max(20_000).nullable().optional(),
+      }),
+    )
+    .max(200)
+    .optional(),
+});
 
 /**
  * POST /api/student/participants/{participantId}/submit - kumpulkan jawaban.
- *
- * Jawaban yang belum sempat tersinkron boleh disertakan di body. Jika waktu
- * sudah habis, pengumpulan tetap diterima dan ditandai ABANDONED - jawaban
- * yang sudah tersimpan tidak boleh hangus hanya karena keterlambatan request.
+ * Bila jendela quiz sudah lewat, status menjadi timed_out (bukan submitted).
  */
-export const POST = handle(async (request: Request, { params }: RouteContext) => {
+export const POST = handle(async (request: Request, context: { params: Promise<{ participantId: string }> }) => {
   const auth = await requireStudent(request);
-  await assertSignedRequest(request, auth);
-  const { participantId } = await params;
-  assertUuid(participantId);
-  const body = await parseBody(request, submitQuizSchema);
+  const { participantId: rawId } = await context.params;
+  const participantId = assertId(rawId);
+  const body = await parseBody(request, submitSchema);
 
-  const participant = await getOwnParticipant(participantId, auth.user.id);
+  await assertOwnParticipant(prisma, participantId, auth.user.id);
 
-  if (TERMINAL_STATUSES.includes(participant.status)) {
-    throw ApiError.conflict('Jawaban Anda sudah dikumpulkan atau sesi sudah ditutup');
-  }
-  if (participant.status !== ParticipantStatus.IN_PROGRESS) {
-    throw ApiError.unprocessable('Pengerjaan belum dimulai');
-  }
-
-  const isLate = !!participant.deadlineAt && participant.deadlineAt <= new Date();
-
-  if (body.answers?.length) {
-    await saveAnswers({
-      participantId,
-      quizId: participant.quizId,
-      answers: body.answers,
-      // Jalur submit membolehkan jawaban telat (di atas deadline) masuk; guard
-      // tetap menolak bila sesi sudah lebih dulu ditutup oleh kick/end.
-      sessionState: 'submit',
-    });
-  }
-
-  const finalized = await finalizeParticipant({
-    participantId,
-    status: isLate ? ParticipantStatus.ABANDONED : ParticipantStatus.SUBMITTED,
-  });
-
-  const result = await prisma.quizParticipant.findUniqueOrThrow({
+  const participant = await prisma.quizParticipant.findUniqueOrThrow({
     where: { id: participantId },
-    select: {
-      id: true,
-      status: true,
-      score: true,
-      rawPoints: true,
-      maxPoints: true,
-      correctCount: true,
-      wrongCount: true,
-      unansweredCount: true,
-      totalViolations: true,
-      submittedAt: true,
-      quiz: { select: { id: true, title: true, showResult: true, passingScore: true } },
-    },
+    select: { id: true, status: true, quizId: true, quiz: { select: { scheduledEndAt: true, status: true } } },
   });
-
-  // Event hanya bila transisi ini yang menutup sesi; bila pihak lain (kick/end/
-  // auto-submit) sudah lebih dulu finalisasi, event-nya sudah terbit dari sana.
-  if (finalized) {
-    publish(participant.quizId, 'participant.submitted', {
-      participantId,
-      studentId: auth.user.id,
-      studentName: auth.user.fullName,
-      score: Number(result.score),
-      reason: isLate ? 'TIMEOUT' : body.reason,
-    });
+  if (participant.status === 'submitted' || participant.status === 'timed_out') {
+    throw ApiError.conflict('Jawaban Anda sudah terkumpul');
+  }
+  if (participant.status !== 'in_progress') {
+    throw ApiError.conflict('Sesi tidak dalam status mengerjakan');
   }
 
-  // Guru dapat memilih untuk tidak menampilkan nilai langsung ke siswa.
-  const showResult = result.quiz.showResult;
+  const now = new Date();
+  const late = now > participant.quiz.scheduledEndAt;
+  const finalStatus = late ? 'timed_out' : 'submitted';
 
-  return ok({
-    participantId: result.id,
-    status: result.status,
-    submittedAt: result.submittedAt,
-    quiz: { id: result.quiz.id, title: result.quiz.title },
-    totalViolations: result.totalViolations,
-    message: isLate
-      ? 'Jawaban dikumpulkan setelah waktu habis dan tetap dinilai'
-      : 'Jawaban berhasil dikumpulkan',
-    result: showResult
-      ? {
-          score: Number(result.score),
-          rawPoints: result.rawPoints,
-          maxPoints: result.maxPoints,
-          correctCount: result.correctCount,
-          wrongCount: result.wrongCount,
-          unansweredCount: result.unansweredCount,
-          passingScore: result.quiz.passingScore,
-          isPassed: Number(result.score) >= result.quiz.passingScore,
-        }
-      : null,
+  const score = await prisma.$transaction(async (tx) => {
+    if (body.answers?.length) {
+      await saveAnswers(tx, { participantId, items: body.answers });
+    }
+    const moved = await finalizeParticipant(tx, participantId, finalStatus, { submittedAt: now });
+    if (!moved) throw ApiError.conflict('Sesi sudah diakhiri lebih dulu');
+    return recomputeParticipantScore(tx, participantId);
   });
+
+  publish(participant.quizId, 'participant.submitted', {
+    quizId: participant.quizId,
+    participantId,
+    userId: auth.user.id,
+    name: auth.user.name,
+    status: finalStatus,
+  });
+
+  writeAudit({
+    actorId: auth.user.id,
+    action: 'participant.submit',
+    entityType: 'quiz_participant',
+    entityId: participantId,
+    metadata: { late },
+    request,
+  });
+
+  return ok({ status: finalStatus, score, submittedAt: now });
 });
