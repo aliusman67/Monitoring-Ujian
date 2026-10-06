@@ -2,6 +2,7 @@ import { ParticipantStatus, QuizStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ApiError, clientIp, handle, ok, parseBody, userAgent } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
+import { assertSignedRequest } from '@/lib/signature';
 import { publish } from '@/lib/services/event-bus';
 import { TERMINAL_STATUSES } from '@/lib/services/participant';
 import { shuffle } from '@/lib/services/scoring';
@@ -19,10 +20,11 @@ export const dynamic = 'force-dynamic';
  */
 export const POST = handle(async (request: Request) => {
   const auth = await requireStudent(request);
+  await assertSignedRequest(request, auth);
   const body = await parseBody(request, joinQuizSchema);
 
   // Tebakan kode join dibatasi agar bank kode 6 karakter tidak bisa disapu.
-  rateLimit(`join:${auth.user.id}`, 15, 300);
+  await rateLimit(`join:${auth.user.id}`, 15, 300);
 
   const quiz = await prisma.quiz.findUnique({
     where: { joinCode: body.joinCode },

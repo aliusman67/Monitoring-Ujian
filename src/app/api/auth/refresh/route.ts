@@ -4,6 +4,7 @@ import { generateToken, hashToken, safeEqual } from '@/lib/crypto';
 import { signAccessToken, signRefreshToken, verifyRefreshToken } from '@/lib/jwt';
 import { refreshSchema } from '@/lib/validators/auth';
 import { env } from '@/lib/env';
+import { rateLimit, rateLimitIp } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -17,9 +18,18 @@ export const dynamic = 'force-dynamic';
  */
 export const POST = handle(async (request: Request) => {
   const body = await parseBody(request, refreshSchema);
+  const ip = clientIp(request) ?? 'unknown';
+
+  // Rotasirefresh adalah endpoint "tukar kredensial panjang-umur dengan akses
+  // baru"; tanpa batas laju ia bisa disweep untuk menebak token atau untuk
+  // memicu pencabutan massal (reuse detection) milik user lain.
+  await rateLimitIp('refresh', ip === 'unknown' ? undefined : ip, 30, 3_000, 300);
 
   const claims = await verifyRefreshToken(body.refreshToken);
   if (!claims) throw ApiError.unauthorized('Refresh token tidak valid atau kedaluwarsa');
+
+  // Batas per-user lebih ketat setelah identitas diketahui.
+  await rateLimit(`refresh:user:${claims.sub}`, 20, 300);
 
   const separator = claims.jti.indexOf('.');
   if (separator < 0) throw ApiError.unauthorized('Refresh token tidak valid');

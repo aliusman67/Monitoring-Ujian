@@ -1,6 +1,6 @@
 import { ParticipantStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { effectiveStatus } from '@/lib/services/quiz-schedule';
 
@@ -18,6 +18,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
 
   const quiz = await prisma.quiz.findUnique({
     where: { id },

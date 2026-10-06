@@ -3,7 +3,7 @@ import { ApiError, clientIp, handle, ok, parseBody, userAgent } from '@/lib/http
 import { verifyPassword } from '@/lib/crypto';
 import { loginSchema } from '@/lib/validators/auth';
 import { createSession } from '@/lib/session';
-import { rateLimit, resetRateLimit } from '@/lib/rate-limit';
+import { rateLimit, rateLimitIp, resetRateLimit } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -21,8 +21,8 @@ export const POST = handle(async (request: Request) => {
 
   // Batasi per IP dan per akun: menahan credential stuffing sekaligus
   // penguncian akun orang lain secara sengaja.
-  rateLimit(`login:ip:${ip}`, 20, 300);
-  rateLimit(`login:email:${body.email}`, 8, 300);
+  await rateLimitIp('login', ip === 'unknown' ? undefined : ip, 20, 2_000, 300);
+  await rateLimit(`login:email:${body.email}`, 8, 300);
 
   const user = await prisma.user.findUnique({
     where: { email: body.email },
@@ -38,20 +38,22 @@ export const POST = handle(async (request: Request) => {
     },
   });
 
-  // Pesan error disamakan agar tidak membocorkan email mana yang terdaftar.
+  // Pesan error disamakan agar tidak membocorkan email mana yang terdaftar,
+  // dan bcrypt TETAP dijalankan walau email tidak dikenal (hash dummy di
+  // crypto.ts) supaya durasi response tidak menjadi side-channel enumerasi.
   const invalid = ApiError.unauthorized('Email atau password salah');
-  if (!user) throw invalid;
-
-  const passwordValid = await verifyPassword(body.password, user.passwordHash);
-  if (!passwordValid) {
-    writeAudit({
-      actorId: user.id,
-      action: 'auth.login_failed',
-      entityType: 'user',
-      entityId: user.id,
-      metadata: { strategy: 'session' },
-      request,
-    });
+  const passwordValid = await verifyPassword(body.password, user?.passwordHash);
+  if (!user || !passwordValid) {
+    if (user) {
+      writeAudit({
+        actorId: user.id,
+        action: 'auth.login_failed',
+        entityType: 'user',
+        entityId: user.id,
+        metadata: { strategy: 'session' },
+        request,
+      });
+    }
     throw invalid;
   }
 
@@ -67,7 +69,7 @@ export const POST = handle(async (request: Request) => {
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
 
-  resetRateLimit(`login:email:${body.email}`);
+  await resetRateLimit(`login:email:${body.email}`);
   writeAudit({
     actorId: user.id,
     action: 'auth.login',

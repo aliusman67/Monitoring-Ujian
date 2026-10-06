@@ -1,8 +1,33 @@
 import type { NextConfig } from 'next';
 
+const isProduction = process.env.NODE_ENV === 'production';
+
+/**
+ * Origin yang boleh memakai CORS. `*` hanya aman untuk development karena
+ * browser menolak mengirim kredensial (cookie session) bersama wildcard -
+ * dan justru itu yang membuat jalur cookie tidak bisa disalahgunakan lintas
+ * origin. Di produksi, set CORS_ORIGIN ke domain frontend yang sebenarnya.
+ */
+const corsOrigin = process.env.CORS_ORIGIN ?? '*';
+
+/** Header yang boleh dikirim klien lintas origin, termasuk jalur signature. */
+const corsAllowHeaders = [
+  'Content-Type',
+  'Authorization',
+  // Jalur web: double-submit CSRF.
+  'x-csrf-token',
+  // Jalur signature HMAC (src/lib/signature.ts).
+  'x-signature',
+  'x-signature-timestamp',
+  'x-signature-nonce',
+  'x-signature-key-id',
+].join(', ');
+
 const nextConfig: NextConfig = {
   output: 'standalone',
   reactStrictMode: true,
+  // Menyembunyikan header `x-powered-by` yang mengidentifikasi stack Next.js.
+  poweredByHeader: false,
   // Paket native Prisma tidak boleh di-bundle oleh server build
   serverExternalPackages: ['@prisma/client', 'bcryptjs'],
   async headers() {
@@ -11,10 +36,34 @@ const nextConfig: NextConfig = {
         // CORS dasar agar klien mobile / web terpisah dapat mengakses API
         source: '/api/:path*',
         headers: [
-          { key: 'Access-Control-Allow-Origin', value: process.env.CORS_ORIGIN ?? '*' },
+          { key: 'Access-Control-Allow-Origin', value: corsOrigin },
           { key: 'Access-Control-Allow-Methods', value: 'GET,POST,PUT,PATCH,DELETE,OPTIONS' },
-          { key: 'Access-Control-Allow-Headers', value: 'Content-Type, Authorization' },
-          { key: 'Access-Control-Max-Age', value: '86400' },
+          { key: 'Access-Control-Allow-Headers', value: corsAllowHeaders },
+          { key: 'Access-Control-Max-Age', value: '600' },
+          // Cookie TIDAK diizinkan lewat CORS; auth lintas origin hanya lewat
+          // header Authorization (JWT). Vary wajib agar cache memisahkan origin.
+          { key: 'Vary', value: 'Origin' },
+        ],
+      },
+      {
+        // Header keamanan untuk SEMUA respons (halaman + API).
+        source: '/:path*',
+        headers: [
+          // Jangan pernah render respons sebagai HTML/Script walau isinya teks.
+          { key: 'X-Content-Type-Options', value: 'nosniff' },
+          // Tidak boleh di-frame (clickjacking terhadap halaman login/monitor).
+          { key: 'X-Frame-Options', value: 'DENY' },
+          { key: 'Referrer-Policy', value: 'no-referrer' },
+          // Fitur yang tidak dipakai aplikasi ini dimatikan di level browser.
+          { key: 'Permissions-Policy', value: 'camera=(), microphone=(), geolocation=(), payment=(), usb=()' },
+          ...(isProduction
+            ? [
+                {
+                  key: 'Strict-Transport-Security',
+                  value: 'max-age=31536000; includeSubDomains',
+                },
+              ]
+            : []),
         ],
       },
     ];

@@ -23,6 +23,74 @@ export interface AuthContext {
 
 const STAFF_ROLES: Role[] = [Role.ADMIN, Role.TEACHER];
 
+/**
+ * Cache profil user jalur-Bearer.
+ *
+ * Setiap request terautentikasi (heartbeat tiap 15 detik dari 1200+ siswa,
+ * autosave, violations) dulu selalu memukul `user.findUnique` hanya untuk
+ * membaca baris yang sama berulang-ulang. Pada 1231 siswa itu ±80-100 query/s
+ * HANYA untuk auth - separuh beban pool koneksi. TTL pendek (30 dtk, plus
+ * cache negatif 10 dtk) menekan itu tanpa mengorbankan banyak hal:
+ *
+ *   - Token access memang baru kedaluwarsa setelah 30 MENIT, jadi jendela
+ *     30 detik di belakang status nonaktif adalah kompromi yang sangat kecil
+ *     dibanding umur token itu sendiri.
+ *   - Pencabutan lewat PATCH /api/users/{id}, reset password, dan logout
+ *     memanggil invalidateUserCache() - jalur-1 (cookie session) tidak di-cache
+ *     karena jumlah penggunanya kecil (guru/admin) dan sudah dicek per request.
+ *
+ * Pada multi-instance cache bersifat per-proses: invalidasi lintas instance
+ * menunggu TTL. Untuk skala ribuan siswa, ini trade-off yang benar.
+ */
+const USER_CACHE_TTL_MS = 30_000;
+const USER_CACHE_NEGATIVE_TTL_MS = 10_000;
+const USER_CACHE_MAX = 20_000;
+
+interface CachedBearerUser {
+  user: SessionUser | null;
+  expiresAt: number;
+}
+
+const globalForUserCache = globalThis as unknown as { __bearerUserCache?: Map<string, CachedBearerUser> };
+const bearerUserCache: Map<string, CachedBearerUser> = (globalForUserCache.__bearerUserCache ??= new Map());
+
+/** Buang cache profil user - panggil setiap kali status akun berubah. */
+export function invalidateUserCache(userId: string): void {
+  bearerUserCache.delete(userId);
+}
+
+function cacheSweep() {
+  if (bearerUserCache.size <= USER_CACHE_MAX) return;
+  const now = Date.now();
+  for (const [id, entry] of bearerUserCache) {
+    if (entry.expiresAt <= now || bearerUserCache.size > USER_CACHE_MAX) bearerUserCache.delete(id);
+  }
+}
+
+async function loadBearerUser(userId: string): Promise<SessionUser | null> {
+  const hit = bearerUserCache.get(userId);
+  if (hit && hit.expiresAt > Date.now()) return hit.user;
+
+  // JWT bersifat stateless, jadi status aktif user tetap harus dicek ke DB -
+  // kalau tidak, user yang baru dinonaktifkan masih bisa memakai token lamanya.
+  const user = await prisma.user.findUnique({
+    where: { id: userId },
+    select: { id: true, email: true, fullName: true, role: true, isActive: true },
+  });
+
+  const value: SessionUser | null =
+    user && user.isActive
+      ? { id: user.id, email: user.email, fullName: user.fullName, role: user.role }
+      : null;
+
+  bearerUserCache.set(userId, {
+    user: value,
+    expiresAt: Date.now() + (value ? USER_CACHE_TTL_MS : USER_CACHE_NEGATIVE_TTL_MS),
+  });
+  cacheSweep();
+  return value;
+}
+
 async function fromBearer(request: Request): Promise<AuthContext | null> {
   const header = request.headers.get('authorization');
   if (!header?.toLowerCase().startsWith('bearer ')) return null;
@@ -33,18 +101,10 @@ async function fromBearer(request: Request): Promise<AuthContext | null> {
   const claims = await verifyAccessToken(token);
   if (!claims) return null;
 
-  // JWT bersifat stateless, jadi status aktif user tetap harus dicek ke DB -
-  // kalau tidak, user yang baru dinonaktifkan masih bisa memakai token lamanya.
-  const user = await prisma.user.findUnique({
-    where: { id: claims.sub },
-    select: { id: true, email: true, fullName: true, role: true, isActive: true },
-  });
-  if (!user || !user.isActive) return null;
+  const user = await loadBearerUser(claims.sub);
+  if (!user) return null;
 
-  return {
-    strategy: 'jwt',
-    user: { id: user.id, email: user.email, fullName: user.fullName, role: user.role },
-  };
+  return { strategy: 'jwt', user };
 }
 
 /** Mengembalikan konteks auth, atau null jika request anonim. */

@@ -1,7 +1,8 @@
 import { ParticipantStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok, parseBody } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
+import { assertSignedRequest } from '@/lib/signature';
 import { writeAudit } from '@/lib/audit';
 import { publish } from '@/lib/services/event-bus';
 import { finalizeParticipant, TERMINAL_STATUSES } from '@/lib/services/participant';
@@ -20,7 +21,10 @@ type RouteContext = { params: Promise<{ id: string; participantId: string }> };
  */
 export const POST = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
+  await assertSignedRequest(request, auth);
   const { id, participantId } = await params;
+  assertUuid(id, 'Peserta tidak ditemukan pada quiz ini');
+  assertUuid(participantId, 'Peserta tidak ditemukan pada quiz ini');
   const body = await parseBody(request, kickParticipantSchema);
 
   const participant = await prisma.quizParticipant.findUnique({
@@ -45,7 +49,12 @@ export const POST = handle(async (request: Request, { params }: RouteContext) =>
     );
   }
 
-  await finalizeParticipant({
+  // finalizeParticipant atomik (updateMany kondisional). Cek hasilnya: bila
+  // FALSE, peserta keburu submit/diskualifikasi oleh proses lain di antara
+  // pembacaan status di atas dan finalisasi ini. Tanpa pemeriksaan, handler
+  // mengirim event 'participant.kicked' PALSU ke monitoring dan audit
+  // mencatat pemaksaan yang sebenarnya tidak terjadi.
+  const finalized = await finalizeParticipant({
     participantId,
     status: ParticipantStatus.KICKED,
     kickedById: auth.user.id,
@@ -56,6 +65,12 @@ export const POST = handle(async (request: Request, { params }: RouteContext) =>
     where: { id: participantId },
     select: { id: true, status: true, score: true, kickedAt: true, kickReason: true },
   });
+
+  if (!finalized) {
+    throw ApiError.conflict(
+      `Status peserta berubah menjadi ${updated.status} sebelum kick dieksekusi; tidak ada yang diubah`,
+    );
+  }
 
   publish(id, 'participant.kicked', {
     participantId,

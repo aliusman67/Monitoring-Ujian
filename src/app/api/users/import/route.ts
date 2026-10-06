@@ -1,14 +1,15 @@
 import { ImportStatus, ImportType, Prisma, Role } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { handle, ok, parseQuery } from '@/lib/http';
+import { ApiError, handle, ok, parseQuery } from '@/lib/http';
 import { requireAdmin } from '@/lib/auth';
 import { hashPassword } from '@/lib/crypto';
 import { writeAudit } from '@/lib/audit';
-import { emailSchema } from '@/lib/validators/common';
+import { emailSchema, passwordSchema } from '@/lib/validators/common';
 import { importUsersQuerySchema } from '@/lib/validators/user';
 import {
   assertColumns,
-  readUploadedSheet,
+  readSheetFromForm,
+  redactRowData,
   type ImportOutcome,
   type RowError,
   type SheetRow,
@@ -16,22 +17,43 @@ import {
 
 export const dynamic = 'force-dynamic';
 
-type ImportQuery = { role: Role; defaultPassword?: string; upsert: boolean };
+type ImportContext = { role: Role; defaultPassword?: string; upsert: boolean };
 
 /**
  * POST /api/users/import - impor massal pengguna dari CSV/Excel.
  *
  * Setiap baris diproses mandiri: satu baris gagal dicatat ke daftar error tanpa
  * membatalkan baris lain, lalu seluruh hasil direkam sebagai ImportJob.
+ *
+ * `defaultPassword` dikirim sebagai FIELD multipart, bukan query string:
+ * kredensial di URL tertinggal di access log proxy/server dan riwayat browser.
  */
 export const POST = handle(async (request: Request) => {
   const auth = await requireAdmin(request);
   const query = parseQuery(request, importUsersQuerySchema);
-  const { fileName, rows } = await readUploadedSheet(request);
+
+  const formData = await request.formData().catch(() => {
+    throw ApiError.unprocessable('Request harus berupa multipart/form-data');
+  });
+  const { fileName, rows } = await readSheetFromForm(formData);
+
+  let defaultPassword: string | undefined;
+  const rawDefault = formData.get('defaultPassword');
+  if (typeof rawDefault === 'string' && rawDefault.length > 0) {
+    const parsed = passwordSchema.safeParse(rawDefault);
+    if (!parsed.success) {
+      throw ApiError.unprocessable('Field defaultPassword tidak memenuhi kebijakan password', {
+        defaultPassword: parsed.error.issues[0]?.message ?? 'Tidak valid',
+      });
+    }
+    defaultPassword = parsed.data;
+  }
+
+  const context: ImportContext = { role: query.role, defaultPassword, upsert: query.upsert };
 
   // Kolom wajib berbeda: siswa butuh NIS, guru/admin butuh NIP.
   const requiredColumns =
-    query.role === Role.STUDENT ? ['nama', 'email', 'nis'] : ['nama', 'email', 'nip'];
+    context.role === Role.STUDENT ? ['nama', 'email', 'nis'] : ['nama', 'email', 'nip'];
   assertColumns(rows, requiredColumns);
 
   const errors: RowError[] = [];
@@ -39,20 +61,27 @@ export const POST = handle(async (request: Request) => {
 
   for (const [index, row] of rows.entries()) {
     try {
-      await importRow(row, query);
+      await importRow(row, context);
       successRows += 1;
     } catch (error) {
       errors.push({
         // +2: baris 1 adalah header dan index array mulai dari 0.
         row: index + 2,
         message: error instanceof Error ? error.message : 'Gagal memproses baris',
-        data: row,
+        // Baris gagal disimpan TANPA kolom password - kalau tidak, setiap baris
+        // cacat meninggalkan password plaintext permanen di ImportJob.errors.
+        data: redactRowData(row),
       });
+      if (errors.length >= 200) {
+        errors.push({ row: index + 3, message: 'Daftar error dipotong pada 200 entri pertama' });
+        break;
+      }
     }
   }
 
   const totalRows = rows.length;
-  const failedRows = errors.length;
+  // Baris yang tidak sempat diproses (loop terpotong) tetap dihitung gagal.
+  const failedRows = totalRows - successRows;
   const status = successRows === 0 ? ImportStatus.FAILED : ImportStatus.COMPLETED;
 
   const job = await prisma.importJob.create({
@@ -75,7 +104,8 @@ export const POST = handle(async (request: Request) => {
     action: 'user.import',
     entityType: 'import_job',
     entityId: job.id,
-    metadata: { role: query.role, totalRows, successRows, failedRows },
+    // Jangan simpan even pointer ke kredensial di metadata audit.
+    metadata: { role: context.role, totalRows, successRows, failedRows },
     request,
   });
 
@@ -84,8 +114,8 @@ export const POST = handle(async (request: Request) => {
 });
 
 /** Proses satu baris; melempar Error berbahasa Indonesia saat data tidak valid. */
-async function importRow(row: SheetRow, query: ImportQuery): Promise<void> {
-  const isStudent = query.role === Role.STUDENT;
+async function importRow(row: SheetRow, context: ImportContext): Promise<void> {
+  const isStudent = context.role === Role.STUDENT;
 
   const fullName = row.nama?.trim();
   if (!fullName) throw new Error('Kolom "nama" wajib diisi');
@@ -112,7 +142,7 @@ async function importRow(row: SheetRow, query: ImportQuery): Promise<void> {
   const rowPassword = row.password?.trim();
   // Password dari berkas dianggap final; selain itu pakai default lalu wajib ganti.
   const mustChangePw = !rowPassword;
-  const plainPassword = rowPassword || query.defaultPassword || identifier;
+  const plainPassword = rowPassword || context.defaultPassword || identifier;
 
   // Siswa boleh ditempatkan ke kelas via kolom "kelas" (cocokkan nama, ambil terbaru).
   const className = isStudent ? row.kelas?.trim() : undefined;
@@ -133,9 +163,11 @@ async function importRow(row: SheetRow, query: ImportQuery): Promise<void> {
   });
 
   if (existing) {
-    if (!query.upsert) throw new Error('Email sudah terdaftar');
-    if (existing.role !== query.role) throw new Error('Email terdaftar dengan role berbeda');
-    await assertIdentifierAvailable(query.role, identifier, existing.id);
+    if (!context.upsert) throw new Error('Email sudah terdaftar');
+    if (existing.role !== context.role) throw new Error('Email terdaftar dengan role berbeda');
+    await assertIdentifierAvailable(context.role, identifier, existing.id);
+
+    const passwordChanged = !!rowPassword;
 
     await prisma.user.update({
       where: { id: existing.id },
@@ -146,9 +178,16 @@ async function importRow(row: SheetRow, query: ImportQuery): Promise<void> {
         nis: isStudent ? identifier : null,
         nip: isStudent ? null : identifier,
         // Hanya ganti password bila berkas memuat kolom password.
-        ...(rowPassword ? { passwordHash: await hashPassword(rowPassword) } : {}),
+        ...(passwordChanged ? { passwordHash: await hashPassword(rowPassword) } : {}),
       },
     });
+
+    // Reset password lewat import = kredensial lama tidak berlaku lagi:
+    // cabut session & refresh token agar pemulihan benar-benar menutup
+    // akses lama (konsisten dengan perilaku PATCH /api/users/{id}).
+    if (passwordChanged) {
+      await revokeUserAccess(existing.id);
+    }
 
     if (classroomId) {
       await prisma.$transaction([
@@ -159,12 +198,12 @@ async function importRow(row: SheetRow, query: ImportQuery): Promise<void> {
     return;
   }
 
-  await assertIdentifierAvailable(query.role, identifier, null);
+  await assertIdentifierAvailable(context.role, identifier, null);
   await prisma.user.create({
     data: {
       email,
       fullName,
-      role: query.role,
+      role: context.role,
       passwordHash: await hashPassword(plainPassword),
       mustChangePw,
       phone,
@@ -176,6 +215,15 @@ async function importRow(row: SheetRow, query: ImportQuery): Promise<void> {
         : {}),
     },
   });
+}
+
+/** Cabut seluruh akses login user (jalur cookie maupun JWT). */
+async function revokeUserAccess(userId: string): Promise<void> {
+  const now = new Date();
+  await prisma.$transaction([
+    prisma.session.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } }),
+    prisma.refreshToken.updateMany({ where: { userId, revokedAt: null }, data: { revokedAt: now } }),
+  ]);
 }
 
 /** Pastikan NIS/NIP belum dipakai pengguna lain. */

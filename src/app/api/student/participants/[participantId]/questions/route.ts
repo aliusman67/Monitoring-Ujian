@@ -1,8 +1,10 @@
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
 import { assertCanAnswer, getOwnParticipant } from '@/lib/services/participant';
+import { getQuizQuestionsPayload } from '@/lib/services/quiz-payload';
 import { shuffle } from '@/lib/services/scoring';
+import { rateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,31 +21,16 @@ type RouteContext = { params: Promise<{ participantId: string }> };
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStudent(request);
   const { participantId } = await params;
+  assertUuid(participantId);
+  await rateLimit(`questions:${participantId}`, 60, 60);
 
   const participant = await getOwnParticipant(participantId, auth.user.id);
   assertCanAnswer(participant);
 
-  const quizQuestions = await prisma.quizQuestion.findMany({
-    where: { quizId: participant.quizId },
-    orderBy: { orderIndex: 'asc' },
-    select: {
-      id: true,
-      points: true,
-      orderIndex: true,
-      question: {
-        select: {
-          id: true,
-          text: true,
-          type: true,
-          imageUrl: true,
-          options: {
-            orderBy: { orderIndex: 'asc' },
-            select: { id: true, label: true, text: true, imageUrl: true },
-          },
-        },
-      },
-    },
-  });
+  // Payload soal identik untuk semua peserta dan sudah terkunci selama quiz
+  // ONGOING - dilayani dari cache per-quiz (TTL 60 dtk). Ini yang mengubah
+  // "1231 berat join serentak saat Start" menjadi satu query DB per jendela.
+  const quizQuestions = await getQuizQuestionsPayload(participant.quizId);
 
   if (quizQuestions.length === 0) {
     throw ApiError.unprocessable('Quiz belum memiliki soal');
@@ -62,8 +49,11 @@ export const GET = handle(async (request: Request, { params }: RouteContext) => 
     });
   }
 
+  // Map lookup, bukan Array.find per posisi: dengan 60 soal x 1231 peserta,
+  // O(n^2) per request berubah jadi O(n) dan tidak lagi membebani CPU saat burst.
+  const byQuestionId = new Map(quizQuestions.map((qq) => [qq.question.id, qq]));
   const ordered = order
-    .map((questionId) => quizQuestions.find((qq) => qq.question.id === questionId))
+    .map((questionId) => byQuestionId.get(questionId))
     .filter((item): item is (typeof quizQuestions)[number] => Boolean(item));
 
   const existingAnswers = await prisma.answer.findMany({

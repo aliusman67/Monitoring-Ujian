@@ -1,7 +1,8 @@
 import { ParticipantStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok, parseBody } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
+import { assertSignedRequest } from '@/lib/signature';
 import { publish } from '@/lib/services/event-bus';
 import { finalizeParticipant, getOwnParticipant, TERMINAL_STATUSES } from '@/lib/services/participant';
 import { saveAnswers } from '@/lib/services/answers';
@@ -20,7 +21,9 @@ type RouteContext = { params: Promise<{ participantId: string }> };
  */
 export const POST = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStudent(request);
+  await assertSignedRequest(request, auth);
   const { participantId } = await params;
+  assertUuid(participantId);
   const body = await parseBody(request, submitQuizSchema);
 
   const participant = await getOwnParticipant(participantId, auth.user.id);
@@ -39,10 +42,13 @@ export const POST = handle(async (request: Request, { params }: RouteContext) =>
       participantId,
       quizId: participant.quizId,
       answers: body.answers,
+      // Jalur submit membolehkan jawaban telat (di atas deadline) masuk; guard
+      // tetap menolak bila sesi sudah lebih dulu ditutup oleh kick/end.
+      sessionState: 'submit',
     });
   }
 
-  await finalizeParticipant({
+  const finalized = await finalizeParticipant({
     participantId,
     status: isLate ? ParticipantStatus.ABANDONED : ParticipantStatus.SUBMITTED,
   });
@@ -64,13 +70,17 @@ export const POST = handle(async (request: Request, { params }: RouteContext) =>
     },
   });
 
-  publish(participant.quizId, 'participant.submitted', {
-    participantId,
-    studentId: auth.user.id,
-    studentName: auth.user.fullName,
-    score: Number(result.score),
-    reason: isLate ? 'TIMEOUT' : body.reason,
-  });
+  // Event hanya bila transisi ini yang menutup sesi; bila pihak lain (kick/end/
+  // auto-submit) sudah lebih dulu finalisasi, event-nya sudah terbit dari sana.
+  if (finalized) {
+    publish(participant.quizId, 'participant.submitted', {
+      participantId,
+      studentId: auth.user.id,
+      studentName: auth.user.fullName,
+      score: Number(result.score),
+      reason: isLate ? 'TIMEOUT' : body.reason,
+    });
+  }
 
   // Guru dapat memilih untuk tidak menampilkan nilai langsung ke siswa.
   const showResult = result.quiz.showResult;

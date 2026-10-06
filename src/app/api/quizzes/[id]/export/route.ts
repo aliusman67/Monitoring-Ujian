@@ -1,10 +1,11 @@
 import { ParticipantStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, parseQuery } from '@/lib/http';
+import { ApiError, assertUuid, handle, parseQuery } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { writeAudit } from '@/lib/audit';
 import { sheetResponse, type SheetDefinition } from '@/lib/services/spreadsheet';
 import { exportQuizSchema } from '@/lib/validators/quiz';
+import { rateLimit } from '@/lib/rate-limit';
 import { VIOLATION_CATALOG, CATEGORY_LABELS, type ViolationCategory } from '@/lib/violations';
 
 export const dynamic = 'force-dynamic';
@@ -41,6 +42,9 @@ function formatDateTime(value: Date | null): string {
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
+  // Ekspor memuat seluruh peserta (+jawaban) - query terberat di sisi guru.
+  await rateLimit(`export:${auth.user.id}`, 20, 60);
   const query = parseQuery(request, exportQuizSchema);
 
   const quiz = await prisma.quiz.findUnique({

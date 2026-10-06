@@ -3,7 +3,7 @@ import { clientIp, handle, ok, parseBody } from '@/lib/http';
 import { generateToken, hashToken } from '@/lib/crypto';
 import { forgotPasswordSchema } from '@/lib/validators/auth';
 import { env } from '@/lib/env';
-import { rateLimit } from '@/lib/rate-limit';
+import { rateLimit, rateLimitIp } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -18,8 +18,8 @@ export const POST = handle(async (request: Request) => {
   const body = await parseBody(request, forgotPasswordSchema);
   const ip = clientIp(request) ?? 'unknown';
 
-  rateLimit(`forgot:ip:${ip}`, 10, 900);
-  rateLimit(`forgot:email:${body.email}`, 3, 900);
+  await rateLimitIp('forgot', ip === 'unknown' ? undefined : ip, 10, 300, 900);
+  await rateLimit(`forgot:email:${body.email}`, 3, 900);
 
   const genericResponse = ok({
     message: 'Jika email terdaftar, tautan reset password telah dikirim',

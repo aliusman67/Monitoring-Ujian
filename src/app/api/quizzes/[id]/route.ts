@@ -1,8 +1,9 @@
 import { QuizStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok, parseBody } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { writeAudit } from '@/lib/audit';
+import { invalidateQuizPayload } from '@/lib/services/quiz-payload';
 import { updateQuizSchema } from '@/lib/validators/quiz';
 import { assertNoScheduleConflict, effectiveStatus } from '@/lib/services/quiz-schedule';
 
@@ -13,7 +14,8 @@ type RouteContext = { params: Promise<{ id: string }> };
 /** Status yang tidak boleh lagi diubah isinya. */
 const LOCKED_STATUSES: QuizStatus[] = [QuizStatus.ONGOING, QuizStatus.COMPLETED];
 
-async function loadQuiz(id: string) {
+async function loadQuiz(rawId: string) {
+  const id = assertUuid(rawId, 'Quiz tidak ditemukan');
   const quiz = await prisma.quiz.findUnique({
     where: { id },
     select: { id: true, createdById: true, status: true, title: true },
@@ -25,7 +27,8 @@ async function loadQuiz(id: string) {
 /** GET /api/quizzes/{id} - detail quiz untuk form edit dan halaman informasi. */
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
-  const { id } = await params;
+  const { id: rawId } = await params;
+  const id = assertUuid(rawId, 'Quiz tidak ditemukan');
 
   const quiz = await prisma.quiz.findUnique({
     where: { id },
@@ -113,6 +116,7 @@ export const GET = handle(async (request: Request, { params }: RouteContext) => 
 export const PATCH = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
   const body = await parseBody(request, updateQuizSchema);
 
   const existing = await prisma.quiz.findUnique({
@@ -156,6 +160,21 @@ export const PATCH = handle(async (request: Request, { params }: RouteContext) =
       classroomIds,
       excludeQuizId: id,
     });
+  }
+
+  // Kelas target divalidasi SEBELUM tulis, sama seperti jalur create: tanpa ini
+  // classroomId yang tidak ada/aktif menghasilkan 500 atau quiz yang menarget
+  // kelas nonaktif.
+  if (body.classroomIds) {
+    const found = await prisma.classroom.findMany({
+      where: { id: { in: body.classroomIds }, isActive: true },
+      select: { id: true },
+    });
+    if (found.length !== body.classroomIds.length) {
+      throw ApiError.unprocessable('Terdapat kelas yang tidak ditemukan atau sudah nonaktif', {
+        classroomIds: 'Kelas tidak valid',
+      });
+    }
   }
 
   const updated = await prisma.$transaction(async (tx) => {
@@ -218,6 +237,8 @@ export const PATCH = handle(async (request: Request, { params }: RouteContext) =
       },
     });
   });
+
+  if (body.questions) invalidateQuizPayload(id);
 
   writeAudit({
     actorId: auth.user.id,

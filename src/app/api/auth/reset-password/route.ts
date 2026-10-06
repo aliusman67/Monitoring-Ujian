@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, clientIp, handle, ok, parseBody } from '@/lib/http';
 import { hashPassword, hashToken } from '@/lib/crypto';
 import { resetPasswordSchema } from '@/lib/validators/auth';
+import { rateLimit, rateLimitIp } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +16,11 @@ export const dynamic = 'force-dynamic';
  */
 export const POST = handle(async (request: Request) => {
   const body = await parseBody(request, resetPasswordSchema);
+
+  // Batasi tebakan token: 32 byte acak praktis tak bisa ditebak, tapi batas
+  // laju menahan brute-force buta dan membatasi beban lookup tokenHash.
+  const ip = clientIp(request) ?? 'unknown';
+  await rateLimitIp('reset', ip === 'unknown' ? undefined : ip, 20, 500, 900);
 
   const record = await prisma.passwordResetToken.findUnique({
     where: { tokenHash: hashToken(body.token) },

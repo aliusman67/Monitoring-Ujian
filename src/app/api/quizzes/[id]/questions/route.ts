@@ -1,8 +1,9 @@
 import { QuizStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok, parseBody } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok, parseBody } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { writeAudit } from '@/lib/audit';
+import { invalidateQuizPayload } from '@/lib/services/quiz-payload';
 import { syncQuizQuestionsSchema } from '@/lib/validators/quiz';
 
 export const dynamic = 'force-dynamic';
@@ -13,6 +14,7 @@ type RouteContext = { params: Promise<{ id: string }> };
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
 
   const quiz = await prisma.quiz.findUnique({
     where: { id },
@@ -61,6 +63,7 @@ export const GET = handle(async (request: Request, { params }: RouteContext) => 
 export const PUT = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
   const body = await parseBody(request, syncQuizQuestionsSchema);
 
   const quiz = await prisma.quiz.findUnique({
@@ -101,6 +104,9 @@ export const PUT = handle(async (request: Request, { params }: RouteContext) => 
       })),
     }),
   ]);
+
+  // Susunan berubah -> payload cache per-quiz harus dibangun ulang.
+  invalidateQuizPayload(id);
 
   writeAudit({
     actorId: auth.user.id,

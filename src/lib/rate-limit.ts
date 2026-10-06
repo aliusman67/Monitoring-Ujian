@@ -1,11 +1,20 @@
 import { ApiError } from './http';
+import { getRedis, key } from './redis';
 
 /**
- * Pembatas laju sederhana berbasis memori untuk endpoint sensitif
- * (login, lupa password, perekaman pelanggaran).
+ * Pembatas laju untuk endpoint sensitif (login, lupa password, heartbeat,
+ * perekaman pelanggaran, SSE, dsb).
  *
- * BATASAN: hitungannya per proses. Untuk deployment multi-instance,
- * pindahkan ke Redis dengan antarmuka yang sama.
+ * Dua backend di balik satu antarmuka:
+ *   - Redis (bila REDIS_URL diset dan terjangkau): fixed-window counter lewat
+ *     script Lua atomik - akurat lintas instance dan tidak memakan memori
+ *     proses Node.
+ *   - In-memory (default dev / Redis mati): perhitungan per proses; batas
+ *     efektif melelonggar N× pada multi-instance, tetapi aplikasi tetap aman
+ *     berjalan tanpa infrastruktur tambahan.
+ *
+ * Fallback terjadi saat Redis error, bukan hanya saat tidak dikonfigurasi -
+ * Redis yang mati tidak boleh mematikan API.
  */
 
 interface Bucket {
@@ -22,28 +31,108 @@ function sweep(now: number) {
   // Bersihkan entri kedaluwarsa paling sering 1x per menit agar map tidak tumbuh terus.
   if (now - lastSweep < 60_000) return;
   lastSweep = now;
-  for (const [key, bucket] of buckets) {
-    if (bucket.resetAt <= now) buckets.delete(key);
+  for (const [k, bucket] of buckets) {
+    if (bucket.resetAt <= now) buckets.delete(k);
   }
 }
 
-export function rateLimit(key: string, limit: number, windowSeconds: number): void {
+function enforce(count: number, retryAfterSeconds: number): void {
+  if (count <= 0) return;
+  throw new ApiError(
+    'RATE_LIMITED',
+    `Terlalu banyak percobaan. Coba lagi dalam ${Math.max(1, retryAfterSeconds)} detik`,
+  );
+}
+
+function rateLimitMemory(bucketKey: string, limit: number, windowSeconds: number): void {
   const now = Date.now();
   sweep(now);
 
-  const bucket = buckets.get(key);
+  const bucket = buckets.get(bucketKey);
   if (!bucket || bucket.resetAt <= now) {
-    buckets.set(key, { count: 1, resetAt: now + windowSeconds * 1000 });
+    buckets.set(bucketKey, { count: 1, resetAt: now + windowSeconds * 1000 });
     return;
   }
 
   bucket.count += 1;
   if (bucket.count > limit) {
-    const retryAfter = Math.ceil((bucket.resetAt - now) / 1000);
-    throw new ApiError('RATE_LIMITED', `Terlalu banyak percobaan. Coba lagi dalam ${retryAfter} detik`);
+    enforce(bucket.count, Math.ceil((bucket.resetAt - now) / 1000));
   }
 }
 
-export function resetRateLimit(key: string): void {
-  buckets.delete(key);
+/**
+ * INCR + (set TTL pada kenaikan pertama) + PTTL dalam satu script agar
+ * window-nya atomik dan tidak ada balapan "kena limit sebelum expire ter-set".
+ */
+const FIXED_WINDOW_SCRIPT = `
+local n = redis.call('INCR', KEYS[1])
+if n == 1 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+end
+local ttl = redis.call('PTTL', KEYS[1])
+if ttl < 0 then
+  redis.call('PEXPIRE', KEYS[1], ARGV[1])
+  ttl = tonumber(ARGV[1])
+end
+return {n, ttl}
+`;
+
+export async function rateLimit(bucketKey: string, limit: number, windowSeconds: number): Promise<void> {
+  const redis = getRedis();
+  if (redis) {
+    try {
+      const result = (await redis.eval(
+        FIXED_WINDOW_SCRIPT,
+        1,
+        key('rl', bucketKey),
+        String(windowSeconds * 1000),
+      )) as [number, number];
+      const [count, ttlMs] = Array.isArray(result) ? result : [1, windowSeconds * 1000];
+      if (count > limit) {
+        enforce(count, Math.ceil(ttlMs / 1000));
+      }
+      return;
+    } catch (error) {
+      // Redis sedang tidak sehat: catat sekali per tipe error lalu jatuh ke memori.
+      console.warn('[rate-limit] Redis gagal, fallback ke memori:', (error as Error).message);
+    }
+  }
+  rateLimitMemory(bucketKey, limit, windowSeconds);
+}
+
+export async function resetRateLimit(bucketKey: string): Promise<void> {
+  const redis = getRedis();
+  if (redis) {
+    try {
+      await redis.del(key('rl', bucketKey));
+    } catch {
+      /* best-effort; entri Redis kedaluwarsa sendiri */
+    }
+  }
+  buckets.delete(bucketKey);
+}
+
+/**
+ * Limit untuk bucket bersistem `...:ip:${ip}`.
+ *
+ * Saat IP TIDAK diketahui (API terpapar langsung tanpa proxy, atau
+ * TRUST_PROXY=false), semua klien berbagi satu bucket `unknown`. Batas
+ * per-IP yang ketat (mis. 20 login/5 mnt) berubah menjadi batas GLOBAL yang
+ * mengunci seluruh sekolah pada login ke-21 — justru saat ujian dimulai.
+ * Dalam kondisi itu bucket IP dilonggarkan menjadi ceiling banjir
+ * (global-flood cap), sementara pembatas per-akun/per-email/per-peserta
+ * (yang tidak bergantung IP) tetap akurat sebagai pertahanan stuffing.
+ *
+ * Perbaikan permanen: jalankan di belakang reverse proxy + TRUST_PROXY=true
+ * agar IP riil setiap klien diketahui dan batas per-IP ketat berlaku lagi.
+ */
+export async function rateLimitIp(
+  name: string,
+  ip: string | undefined,
+  perIpLimit: number,
+  unknownIpCeiling: number,
+  windowSeconds: number,
+): Promise<void> {
+  const limit = ip ? perIpLimit : unknownIpCeiling;
+  await rateLimit(`${name}:${ip ?? 'unknown'}`, limit, windowSeconds);
 }

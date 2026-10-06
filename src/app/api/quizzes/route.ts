@@ -24,8 +24,14 @@ export const GET = handle(async (request: Request) => {
 
   const where: Prisma.QuizWhereInput = {
     // Guru hanya melihat quiz miliknya; admin melihat seluruh quiz.
-    ...(auth.user.role === Role.TEACHER ? { createdById: auth.user.id } : {}),
-    ...(query.createdById ? { createdById: query.createdById } : {}),
+    // FILTER TIDAK BOLEH DITIMPA QUERY: sebelumnya `query.createdById` dievaluasi
+    // setelah scope guru pada object literal yang sama, sehingga `?createdById=<id>`
+    // membuat guru A melihat daftar quiz guru B lengkap dengan joinCode-nya.
+    ...(auth.user.role === Role.TEACHER
+      ? { createdById: auth.user.id }
+      : query.createdById
+        ? { createdById: query.createdById }
+        : {}),
     ...(query.status ? { status: query.status } : {}),
     ...(query.subjectId ? { subjectId: query.subjectId } : {}),
     ...(query.classroomId ? { targets: { some: { classroomId: query.classroomId } } } : {}),

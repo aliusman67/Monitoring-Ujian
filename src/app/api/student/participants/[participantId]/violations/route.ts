@@ -1,8 +1,9 @@
 import { ParticipantStatus } from '@prisma/client';
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
+import { assertSignedRequest } from '@/lib/signature';
 import { writeAudit } from '@/lib/audit';
 import { publish } from '@/lib/services/event-bus';
 import { finalizeParticipant, getOwnParticipant, TERMINAL_STATUSES } from '@/lib/services/participant';
@@ -14,11 +15,16 @@ export const dynamic = 'force-dynamic';
 
 type RouteContext = { params: Promise<{ participantId: string }> };
 
-/** Terima bentuk tunggal maupun batch dalam satu endpoint. */
-const payloadSchema = z.union([
-  bulkViolationsSchema,
-  recordViolationSchema.transform((violation) => ({ violations: [violation] })),
-]);
+/**
+ * Terima bentuk tunggal maupun batch dalam satu endpoint. Body dibatasi agar
+ * tidak ada payload tak-terbatas masuk sebelum auth dijalankan.
+ */
+const payloadSchema = z
+  .union([
+    bulkViolationsSchema,
+    recordViolationSchema.transform((violation) => ({ violations: [violation] })),
+  ])
+  .refine((val) => val.violations.length <= 50, 'Maksimal 50 pelanggaran per request');
 
 /**
  * POST /api/student/participants/{participantId}/violations
@@ -33,10 +39,21 @@ const payloadSchema = z.union([
  */
 export const POST = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStudent(request);
+  // Endpoint paling rawan penyalahgunaan anti-kecurangan: signature diwajibkan
+  // (pada mode jwt/all) supaya pelanggaran tidak bisa dipalsukan/disuntik ulang.
+  await assertSignedRequest(request, auth);
   const { participantId } = await params;
+  assertUuid(participantId);
 
   // Klien yang rusak atau sengaja membanjiri endpoint dibatasi lajunya.
-  rateLimit(`violation:${participantId}`, 120, 60);
+  await rateLimit(`violation:${participantId}`, 120, 60);
+
+  // Batasi ukuran body SEBELUM dibaca penuh (clone tidak menghabiskan stream
+  // yang akan dibaca request.json()).
+  const declared = Number.parseInt(request.headers.get('content-length') ?? '', 10);
+  if (Number.isFinite(declared) && declared > 128 * 1024) {
+    throw ApiError.payloadTooLarge('Body pelanggaran maksimal 128 KB');
+  }
 
   const raw = await request.json().catch(() => {
     throw ApiError.unprocessable('Body harus berupa JSON yang valid');
@@ -53,16 +70,29 @@ export const POST = handle(async (request: Request, { params }: RouteContext) =>
 
   const now = new Date();
 
-  const records = violations.map((violation) => ({
-    participantId,
-    type: violation.type,
-    severity: violation.severity ?? defaultSeverity(violation.type),
-    durationMs: violation.durationMs ?? null,
-    metadata: (violation.metadata ?? undefined) as never,
-    screenshotUrl: violation.screenshotUrl ?? null,
-    // Jam perangkat tidak dipercaya: waktu di masa depan dinormalkan ke waktu server.
-    detectedAt: violation.detectedAt && violation.detectedAt <= now ? violation.detectedAt : now,
-  }));
+  // Jam perangkat TIDAK dipercaya. Batas bawah = awal sesi (startedAt, jatuh ke
+  // joinedAt/createdAt); di atasnya ditolak (dinormalkan ke now). Mencegah
+  // timeline pelanggaran diisi ulang ke waktu sebelum pengerjaan dimulai.
+  const earliestAllowed =
+    participant.startedAt ?? participant.joinedAt ?? now;
+
+  const records = violations.map((violation) => {
+    let detectedAt = now;
+    if (violation.detectedAt) {
+      if (violation.detectedAt > now) detectedAt = now; // masa depan -> normalisasi
+      else if (violation.detectedAt < earliestAllowed) detectedAt = earliestAllowed; // terlalu lampau
+      else detectedAt = violation.detectedAt;
+    }
+    return {
+      participantId,
+      type: violation.type,
+      severity: violation.severity ?? defaultSeverity(violation.type),
+      durationMs: violation.durationMs ?? null,
+      metadata: (violation.metadata ?? undefined) as never,
+      screenshotUrl: violation.screenshotUrl ?? null,
+      detectedAt,
+    };
+  });
 
   const [, updated] = await prisma.$transaction([
     prisma.violationLog.createMany({ data: records }),
@@ -87,29 +117,33 @@ export const POST = handle(async (request: Request, { params }: RouteContext) =>
   let disqualified = false;
 
   if (limitReached && autoKickOnMax && !TERMINAL_STATUSES.includes(updated.status)) {
-    await finalizeParticipant({
+    const finalized = await finalizeParticipant({
       participantId,
       status: ParticipantStatus.DISQUALIFIED,
       kickReason: `Melewati batas maksimal ${maxViolations} pelanggaran`,
     });
-    disqualified = true;
+    // Sesuaikan respons dengan hasil transisi sebenarnya: bila sesi keburu
+    // ditutup proses lain, DISQUALIFIED tidak terjadi dan event tidak dipalsukan.
+    disqualified = finalized;
 
-    publish(updated.quiz.id, 'participant.disqualified', {
-      participantId,
-      studentId: auth.user.id,
-      studentName: auth.user.fullName,
-      totalViolations: updated.totalViolations,
-      maxViolations,
-    });
+    if (finalized) {
+      publish(updated.quiz.id, 'participant.disqualified', {
+        participantId,
+        studentId: auth.user.id,
+        studentName: auth.user.fullName,
+        totalViolations: updated.totalViolations,
+        maxViolations,
+      });
 
-    writeAudit({
-      actorId: auth.user.id,
-      action: 'participant.auto_disqualified',
-      entityType: 'quiz_participant',
-      entityId: participantId,
-      metadata: { totalViolations: updated.totalViolations, maxViolations },
-      request,
-    });
+      writeAudit({
+        actorId: auth.user.id,
+        action: 'participant.auto_disqualified',
+        entityType: 'quiz_participant',
+        entityId: participantId,
+        metadata: { totalViolations: updated.totalViolations, maxViolations },
+        request,
+      });
+    }
   }
 
   const last = records[records.length - 1]!;

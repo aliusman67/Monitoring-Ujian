@@ -25,15 +25,29 @@ function normalizeRow(row: Record<string, unknown>): SheetRow {
   return result;
 }
 
-/** Ambil file dari multipart form-data dan ubah menjadi array baris. */
-export async function readUploadedSheet(
-  request: Request,
+/**
+ * CSV injection guard: Excel/Sheets mengeksekusi sel yang diawali `=`, `+`,
+ * `-`, `@` sebagai formula. Isi sel berasal dari data yang dikendalikan siswa
+ * (jawaban teks, nama) dan dibuka guru - jadi setiap sel string dengan pemicu
+ * tersebut diberi prefix `'` agar diperlakukan sebagai teks.
+ */
+const FORMULA_TRIGGER = /^[=+\-@]/;
+
+function guardFormulaCells(rows: Array<Record<string, unknown>>): Array<Record<string, unknown>> {
+  return rows.map((row) => {
+    const guarded: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(row)) {
+      guarded[key] = typeof value === 'string' && FORMULA_TRIGGER.test(value) ? `'${value}` : value;
+    }
+    return guarded;
+  });
+}
+
+/** Ambil file dari multipart form-data yang sudah ter-parse. */
+export async function readSheetFromForm(
+  formData: FormData,
   fieldName = 'file',
 ): Promise<{ fileName: string; rows: SheetRow[] }> {
-  const formData = await request.formData().catch(() => {
-    throw ApiError.unprocessable('Request harus berupa multipart/form-data');
-  });
-
   const file = formData.get(fieldName);
   if (!(file instanceof File)) {
     throw ApiError.unprocessable(`Field "${fieldName}" wajib diisi dengan berkas CSV atau Excel`);
@@ -46,9 +60,14 @@ export async function readUploadedSheet(
   }
 
   const buffer = Buffer.from(await file.arrayBuffer());
-  const isCsv = file.name.toLowerCase().endsWith('.csv') || file.type === 'text/csv';
 
-  const rows = isCsv ? parseCsv(buffer) : parseExcel(buffer);
+  // Format diputuskan dari ISI berkas, bukan dari nama/MIME yang dikontrol
+  // pengunggah. XLSX adalah arsip zip (magic PK\x03\x04); selain itu diperlakukan
+  // sebagai CSV teks. Berkas .csv bernama tapi berisi zip ikut terdeteksi aman.
+  const isZip =
+    buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
+
+  const rows = isZip ? parseExcel(buffer) : parseCsv(buffer);
 
   if (rows.length === 0) {
     throw ApiError.unprocessable('Berkas tidak memiliki baris data');
@@ -57,7 +76,18 @@ export async function readUploadedSheet(
     throw ApiError.unprocessable(`Maksimal ${MAX_ROWS} baris per import`);
   }
 
-  return { fileName: file.name, rows };
+  return { fileName: file.name.slice(0, 255), rows };
+}
+
+/** Ambil file dari request multipart dan ubah menjadi array baris. */
+export async function readUploadedSheet(
+  request: Request,
+  fieldName = 'file',
+): Promise<{ fileName: string; rows: SheetRow[] }> {
+  const formData = await request.formData().catch(() => {
+    throw ApiError.unprocessable('Request harus berupa multipart/form-data');
+  });
+  return readSheetFromForm(formData, fieldName);
 }
 
 function parseCsv(buffer: Buffer): SheetRow[] {
@@ -76,7 +106,11 @@ function parseCsv(buffer: Buffer): SheetRow[] {
 }
 
 function parseExcel(buffer: Buffer): SheetRow[] {
-  const workbook = XLSX.read(buffer, { type: 'buffer' });
+  // `sheetRows` membatasi ekspansi saat parsing - tanpa ini, workbook zip
+  // 5 MB yang dikustom (rasio deflate bisa >1000:1) bisa mengembang menjadi
+  // jutaan baris di memori (zip bomb). Batasi satu baris di atas MAX_ROWS
+  // agar pemeriksaan batas di pemanggil tetap memberi pesan yang benar.
+  const workbook = XLSX.read(buffer, { type: 'buffer', sheetRows: MAX_ROWS + 1 });
   const sheetName = workbook.SheetNames[0];
   if (!sheetName) throw ApiError.unprocessable('Workbook tidak memiliki sheet');
 
@@ -124,7 +158,7 @@ export function sheetResponse(
 
   if (format === 'csv') {
     // CSV hanya mendukung satu tabel, jadi ambil sheet pertama.
-    const csv = Papa.unparse(sheets[0]?.rows ?? []);
+    const csv = Papa.unparse(guardFormulaCells(sheets[0]?.rows ?? []));
     // BOM agar Excel di Windows membaca UTF-8 dengan benar.
     return new Response('﻿' + csv, {
       headers: {
@@ -136,6 +170,9 @@ export function sheetResponse(
 
   const workbook = XLSX.utils.book_new();
   for (const sheet of sheets) {
+    // XLSX menyimpan string sebagai inline string (sel bertipe text, bukan
+    // formula) sehingga tidak dieksekusi saat dibuka - guard prefix hanya
+    // diperlukan untuk jalur CSV yang diinterpretasi ulang oleh Excel.
     const worksheet = XLSX.utils.json_to_sheet(sheet.rows);
     XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name.slice(0, 31));
   }
@@ -161,4 +198,19 @@ export interface ImportOutcome {
   successRows: number;
   failedRows: number;
   errors: RowError[];
+}
+
+/**
+ * Buang kolom kredensial dari baris mentah sebelum ikut disimpan ke
+ * ImportJob/errors - baris gagal tidak boleh meninggalkan password plaintext
+ * di database maupun di respons API.
+ */
+const SENSITIVE_ROW_KEYS = new Set(['password', 'defaultpassword', 'sandbox', 'token']);
+
+export function redactRowData(row: Record<string, string>): Record<string, string> {
+  const clean: Record<string, string> = {};
+  for (const [key, value] of Object.entries(row)) {
+    clean[key] = SENSITIVE_ROW_KEYS.has(key.toLowerCase()) ? '[diraedaksi]' : value;
+  }
+  return clean;
 }
