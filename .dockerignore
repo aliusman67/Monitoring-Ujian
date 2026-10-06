@@ -1,0 +1,18 @@
+# Menjaga context build bersih DAN mencegah rahasia ikut ke dalam image.
+node_modules
+.next
+out
+dist
+.git
+.gitignore
+.env
+.env.*
+!.env.example
+*.log
+*.pem
+*.key
+.DS_Store
+.idea
+.vscode
+docker-compose.yml
+Dockerfile
