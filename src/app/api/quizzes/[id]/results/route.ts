@@ -1,10 +1,11 @@
 import { ParticipantStatus, type ViolationType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { autoSubmitExpired } from '@/lib/services/participant';
 import { groupByCategory } from '@/lib/violations';
 import { effectiveStatus } from '@/lib/services/quiz-schedule';
+import { rateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +20,8 @@ type RouteContext = { params: Promise<{ id: string }> };
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
+  await rateLimit(`results:${auth.user.id}`, 60, 60);
 
   const quiz = await prisma.quiz.findUnique({
     where: { id },

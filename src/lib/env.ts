@@ -9,12 +9,17 @@ function required(name: string, fallback?: string): string {
   return value;
 }
 
-function int(name: string, fallback: number): number {
+/** Nilai integer dengan batas bawah inklusif; nilai di bawah `min` dianggap salah konfigurasi. */
+function int(name: string, fallback: number, min = 1): number {
   const raw = process.env[name];
   if (!raw) return fallback;
   const parsed = Number.parseInt(raw, 10);
-  return Number.isFinite(parsed) ? parsed : fallback;
+  return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
+
+export type SignatureEnforceMode = 'off' | 'warn' | 'jwt' | 'all';
+
+const SIGNATURE_MODES: SignatureEnforceMode[] = ['off', 'warn', 'jwt', 'all'];
 
 export const env = {
   get accessSecret() {
@@ -43,5 +48,48 @@ export const env = {
   },
   get isProduction() {
     return process.env.NODE_ENV === 'production';
+  },
+  /**
+   * URL Redis, mis. `redis://redis:6379` (compose) atau
+   * `rediss://user:pass@host:6379` (provider cloud). Kosong = seluruh state
+   * (rate limit, nonce replay, bus event) tetap in-memory per proses - cukup
+   * untuk satu instance, tidak akurat di multi-instance.
+   */
+  get redisUrl(): string | undefined {
+    const raw = process.env.REDIS_URL?.trim();
+    return raw && raw.length > 0 ? raw : undefined;
+  },
+  /**
+   * Bila false, header `x-forwarded-for`/`x-real-ip` diabaikan sehingga
+   * pembatasan laju per-IP tidak bisa dilewati dengan memalsukan header.
+   * Set true HANYA bila API berada di belakang reverse proxy yang menyetel
+   * header tersebut (nginx, Traefik, load balancer cloud).
+   */
+  get trustProxy() {
+    return process.env.TRUST_PROXY !== 'false';
+  },
+
+  // ---------------------------------------------------------------------------
+  // Tanda tangan request HMAC (lihat src/lib/signature.ts)
+  // ---------------------------------------------------------------------------
+
+  /** Mode penegakan: off | warn | jwt | all. Default off agar dev tidak terganggu. */
+  get signatureEnforce(): SignatureEnforceMode {
+    const raw = process.env.SIGNATURE_ENFORCE ?? 'off';
+    return SIGNATURE_MODES.includes(raw as SignatureEnforceMode)
+      ? (raw as SignatureEnforceMode)
+      : 'off';
+  },
+  /** Secret HMAC bersama. Dibuat dengan `openssl rand -base64 48`. */
+  get signatureSecret() {
+    return required('API_SIGNATURE_SECRET');
+  },
+  /** Toleransi jam klien-vs-server untuk mencegah replay. */
+  get signatureMaxSkewSeconds() {
+    return int('SIGNATURE_MAX_SKEW_SECONDS', 300);
+  },
+  /** Batas ukuran body request yang ditandatangani (byte). */
+  get signatureMaxBodyBytes() {
+    return int('SIGNATURE_MAX_BODY_BYTES', 512 * 1024);
   },
 };

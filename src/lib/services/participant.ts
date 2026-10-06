@@ -90,13 +90,17 @@ export async function recomputeScore(
 /**
  * Tutup pengerjaan peserta dan kunci nilainya.
  * Idempoten: memanggil ulang pada peserta yang sudah selesai tidak mengubah apa pun.
+ *
+ * Mengembalikan `true` bila status benar-benar berubah. Pemanggil yang
+ * menerbitkan event/audit HARUS memeriksa nilai ini: tanpa, kompetisi dengan
+ * submit/kick lain membuat event palsu terkirim ke monitoring.
  */
 export async function finalizeParticipant(params: {
   participantId: string;
   status: ParticipantStatus;
   kickedById?: string;
   kickReason?: string;
-}): Promise<void> {
+}): Promise<boolean> {
   const now = new Date();
 
   const updated = await prisma.quizParticipant.updateMany({
@@ -109,31 +113,68 @@ export async function finalizeParticipant(params: {
     },
   });
 
-  if (updated.count === 0) return;
+  if (updated.count === 0) return false;
 
   await recomputeScore(params.participantId);
+  return true;
 }
 
 /**
  * Tutup paksa peserta yang waktunya sudah habis tapi tidak pernah submit.
  * Dipanggil lazily saat guru membuka monitoring atau quiz diakhiri, sehingga
  * tidak perlu cron job terpisah.
+ *
+ * Versi lama memproses peserta SATU PER SATU (≈5 query × jumlah peserta,
+ * sekuensial). Dengan 1200+ siswa yang deadline-nyacluster di jam yang sama,
+ * satu GET /monitor bisa menggantung bermenit-menit dan menghabiskan pool
+ * koneksi - sumber "down" paling nyata saat load. Sekarang:
+ *
+ *   1. satu `findMany` untuk mengambil ID peserta expired;
+ *   2. satu `updateMany` atomik menutup semuanya sekaligus (guard status
+ *      IN_PROGRESS membuat operasi idempoten saat submit siswa datang
+ *      bersamaan);
+ *   3. skor dihitung ulang per-BATCH (2 query agregat + update PK per
+ *      chunk) alih-alih 4 query per peserta;
+ *   4. sweep yang sama TIDAK dijalankan dua kali bersamaan (in-flight lock),
+ *      jadi beberapa guru yang me-refresh monitor tidak mengalikan kerja.
  */
-export async function autoSubmitExpired(quizId: string): Promise<number> {
+const sweepInFlight = new Map<string, Promise<number>>();
+
+export function autoSubmitExpired(quizId: string): Promise<number> {
+  const running = sweepInFlight.get(quizId);
+  if (running) return running;
+  const sweep = runAutoSubmitExpired(quizId).finally(() => sweepInFlight.delete(quizId));
+  sweepInFlight.set(quizId, sweep);
+  return sweep;
+}
+
+async function runAutoSubmitExpired(quizId: string): Promise<number> {
+  const now = new Date();
+
   const expired = await prisma.quizParticipant.findMany({
     where: {
       quizId,
       status: ParticipantStatus.IN_PROGRESS,
-      deadlineAt: { lte: new Date() },
+      deadlineAt: { lte: now },
     },
+    // Kapalan untuk quiz "seluruh sekolah"; peserta normal per kuis << angka ini.
+    take: 5_000,
     select: { id: true, studentId: true },
   });
+  if (expired.length === 0) return 0;
 
+  const ids = expired.map((p) => p.id);
+
+  const closed = await prisma.quizParticipant.updateMany({
+    where: { id: { in: ids }, status: ParticipantStatus.IN_PROGRESS },
+    data: { status: ParticipantStatus.ABANDONED, submittedAt: now },
+  });
+
+  await recomputeScoresBatch(quizId, ids);
+
+  // Event per peserta tetap dikirim (kontrak SSE tidak berubah), tapi tidak
+  // lagi menahan query DB - dispatch lokal + publish Redis itu in-memory.
   for (const participant of expired) {
-    await finalizeParticipant({
-      participantId: participant.id,
-      status: ParticipantStatus.ABANDONED,
-    });
     publish(quizId, 'participant.submitted', {
       participantId: participant.id,
       studentId: participant.studentId,
@@ -141,7 +182,66 @@ export async function autoSubmitExpired(quizId: string): Promise<number> {
     });
   }
 
-  return expired.length;
+  return closed.count;
+}
+
+/**
+ * Hitung ulang skor banyak peserta dengan jumlah query yang tidak bergantung
+ * pada jumlah peserta: 2 agregat + N update PK per chunk. Menggantikan loop
+ * recomputeScore (4 query/peserta) pada jalur batch.
+ */
+export async function recomputeScoresBatch(quizId: string, participantIds: string[]): Promise<void> {
+  if (participantIds.length === 0) return;
+
+  const [totals, answerStats] = await Promise.all([
+    prisma.quizQuestion.aggregate({
+      where: { quizId },
+      _count: { _all: true },
+      _sum: { points: true },
+    }),
+    prisma.answer.groupBy({
+      by: ['participantId', 'isCorrect'],
+      where: { participantId: { in: participantIds } },
+      _count: { _all: true },
+      _sum: { pointsAwarded: true },
+    }),
+  ]);
+
+  const totalQuestions = totals._count._all;
+  const maxPoints = totals._sum.points ?? 0;
+
+  interface Partial { rawPoints: number; correct: number; answered: number }
+  const byParticipant = new Map<string, Partial>();
+  for (const row of answerStats) {
+    const acc = byParticipant.get(row.participantId) ?? { rawPoints: 0, correct: 0, answered: 0 };
+    acc.rawPoints += row._sum.pointsAwarded ?? 0;
+    acc.answered += row._count._all;
+    if (row.isCorrect === true) acc.correct += row._count._all;
+    byParticipant.set(row.participantId, acc);
+  }
+
+  // Update PK per peserta (nilainya beda-beda) - dijalankan per chunk agar
+  // tidak membuka 1200+ promise sekaligus ke connection pool.
+  const CHUNK = 50;
+  for (let i = 0; i < participantIds.length; i += CHUNK) {
+    await Promise.all(
+      participantIds.slice(i, i + CHUNK).map((participantId) => {
+        const s = byParticipant.get(participantId) ?? { rawPoints: 0, correct: 0, answered: 0 };
+        const score = maxPoints > 0 ? (s.rawPoints / maxPoints) * 100 : 0;
+        return prisma.quizParticipant.update({
+          where: { id: participantId },
+          data: {
+            score: new Prisma.Decimal(Math.round(score * 100) / 100),
+            rawPoints: s.rawPoints,
+            maxPoints,
+            correctCount: s.correct,
+            wrongCount: s.answered - s.correct,
+            unansweredCount: Math.max(0, totalQuestions - s.answered),
+          },
+        });
+      }),
+    );
+  }
 }
 
 /**
@@ -157,6 +257,7 @@ export async function getOwnParticipant(participantId: string, studentId: string
       studentId: true,
       status: true,
       startedAt: true,
+      joinedAt: true,
       deadlineAt: true,
       questionOrder: true,
       totalViolations: true,

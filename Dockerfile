@@ -1,4 +1,27 @@
 # syntax=docker/dockerfile:1
+#
+# =============================================================================
+# Dua profile runtime yang sengaja dibedakan:
+#
+#   development  (target: development, docker-compose.yml)
+#     - `npm run dev` : hot reload / compile-on-request, murah untuk coding,
+#       TIDAK layak dipakai saat ujian.
+#     - NODE_ENV=development : schema.ts tidak di-bundle, logging Prisma longgar,
+#       cookie Secure DIMATIKAN (http localhost), reset-password URL dicetak ke
+#       log agar bisa diuji tanpa SMTP.
+#     - Semua konfigurasi datang RUNTIME lewat env_file .env compose.
+#
+#   production   (target: production, docker-compose.prod.yml)
+#     - Build sekali (standalone output) -> `node server.js`.
+#     - NODE_ENV=production : cookie Secure, HSTS aktif, log Prisma minimal,
+#       tautan reset TIDAK dicetak.
+#     - Non-root, healthcheck, tanpa source map/dev tooling.
+#
+# PENTING: TIDAK ADA secret yang di-bake ke image di kedua stage. Nilai runtime
+# selalu lewat environment. .dockerignore memblokir .env* dari context build.
+# =============================================================================
+
+ARG APP_VERSION=0.1.0
 
 # ---------- base ----------
 FROM node:22-alpine AS base
@@ -9,27 +32,65 @@ RUN apk add --no-cache openssl libc6-compat
 # ---------- deps ----------
 FROM base AS deps
 COPY package.json package-lock.json* ./
+# devDependencies ikut: `prisma` CLI dibutuhkan `prisma generate` di kedua stage.
 RUN npm ci
 
 # ---------- development ----------
+# ENV dev vs prod dibedakan di sini. Perubahan perilaku aplikasi yang membaca
+# nilai ini: src/lib/env.ts (isProduction), session.ts (cookie Secure),
+# prisma.ts (logging), forgot-password (cetak token ke log saat dev).
 FROM base AS development
-ENV NODE_ENV=development
+ARG APP_VERSION
+ENV NODE_ENV=development \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+# WATCHPACK_POLLING: hot reload via bind-mount di Docker macOS/Windows sering
+# kehilangan event filesystem; polling menjamin HMR jalan.
+ENV WATCHPACK_POLLING=true
+LABEL org.opencontainers.image.title="exam-monitoring-api" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      env="development"
+
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npx prisma generate
 EXPOSE 3000
+# Tidak ada HEALTHCHECK di dev: restart-per-edit akan memicu flapping palsu.
 CMD ["npm", "run", "dev"]
 
 # ---------- builder ----------
 FROM base AS builder
-ENV NODE_ENV=production
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+# `public/` boleh kosong (aplikasi ini API-murni), tetapi stage production
+# melakukan COPY darinya - pastikan direktamanya SELALU ada agar build tidak
+# gagal saat folder tersebut terhapus dari repo.
+RUN mkdir -p public
 RUN npx prisma generate && npm run build
 
 # ---------- production ----------
 FROM base AS production
-ENV NODE_ENV=production
+ARG APP_VERSION
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME=0.0.0.0
+# HOSTNAME=0.0.0.0 wajib: default Next standalone bind ke localhost dan
+# kontainer jadi tidak terjangkau dari jaringan sekolah.
+LABEL org.opencontainers.image.title="exam-monitoring-api" \
+      org.opencontainers.image.version="${APP_VERSION}" \
+      env="production"
+# Kontrak environment RUNTIME produksi (diisi via .env compose -f
+# docker-compose.prod.yml, JANGAN bake ke image):
+#   wajib : DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET
+#   signature: SIGNATURE_ENFORCE (off|warn|jwt|all) + API_SIGNATURE_SECRET (bila != off)
+#   opsional: REDIS_URL (multi-instance), CORS_ORIGIN (domain frontend),
+#             TRUST_PROXY (false bila terpapar tanpa proxy)
+#   Secret JWT & signature: openssl rand -base64 48
+
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
 COPY --from=builder /app/public ./public
@@ -41,5 +102,6 @@ COPY --from=builder /app/node_modules/@prisma ./node_modules/@prisma
 
 USER nextjs
 EXPOSE 3000
-ENV PORT=3000 HOSTNAME=0.0.0.0
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"
 CMD ["node", "server.js"]

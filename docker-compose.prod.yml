@@ -1,0 +1,131 @@
+# =============================================================================
+# Stack PRODUKSI mandiri - siap untuk ujian berskala besar (1000+ siswa).
+#
+#   cp .env.example .env   # isi secret ASLI, bukan placeholder
+#   docker compose -f docker-compose.prod.yml up -d --build
+#   docker compose -f docker-compose.prod.yml run --rm migrate   # sekali saat deploy
+#
+# File ini TIDAK menimpa docker-compose.yml (itu stack development dengan hot
+# reload). Dijalankan sendiri, jangan digabung lewat -f ganda, karena docker
+# compose menggabungkan list (ports/volumes/command) dengan append, bukan
+# replace - hasil merge kedua file justru merusak definisi produksi.
+#
+# Kenapa penting untuk 1231 siswa:
+#   - `npm run dev` (stack dev) me-compile per request dan boros CPU - tidak
+#     layak saat ujian. Target `production` = Next standalone, satu proses
+#     `node server.js` yang di-compile saat build.
+#   - Postgres tidak dipublish ke host; akses hanya dari network internal.
+#   - Pool Prisma (connection_limit) disetel vs max_connections Postgres.
+#
+# Kapasitas indikatif: 1 instance api (2-4 vCPU) + optimasi di src/lib
+# (cache auth bearer, sweep auto-submit batch, cache payload soal, heartbeat
+# throttled) sudah menangani 1231 siswa. Scale-out:
+#   docker compose -f docker-compose.prod.yml up -d --scale api=2
+#   (WAJIB REDIS_URL aktif bila >1 instance; dan pastikan
+#    connection_limit x replicas < max_connections)
+# =============================================================================
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: exam-prod-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?wajib diset di .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?wajib diset di .env}
+      POSTGRES_DB: ${POSTGRES_DB:-exam_monitoring}
+      TZ: Asia/Jakarta
+    # Tuning kasar untuk VM sekolah 2-4 vCPU / 4-8 GB RAM.
+    # shared_buffers ~25% RAM; naikkan bila RAM lega.
+    command:
+      - postgres
+      - -c
+      - max_connections=400
+      - -c
+      - shared_buffers=1GB
+      - -c
+      - effective_cache_size=3GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - idle_in_transaction_session_timeout=30s
+      - -c
+      - statement_timeout=60s
+    volumes:
+      - postgres_prod_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB:-exam_monitoring}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks: [exam]
+
+  redis:
+    image: redis:7-alpine
+    container_name: exam-prod-redis
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks: [exam]
+
+  # Satu-shot saat deploy: jalankan setiap release (image `builder` memiliki
+  # prisma CLI + tsx + source lengkap, termasuk skrip seed).
+  migrate:
+    profiles: ["tools"]
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: builder
+    env_file: [.env]
+    working_dir: /app
+    command: sh -c "npx prisma migrate deploy && npx prisma db seed"
+    environment:
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-exam_monitoring}?schema=public&connection_limit=5
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks: [exam]
+
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: production
+    image: exam-monitoring-api:prod
+    restart: unless-stopped
+    env_file: [.env]
+    environment:
+      NODE_ENV: production
+      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-exam_monitoring}?schema=public&connection_limit=${PRISMA_CONNECTION_LIMIT:-30}&pool_timeout=10000&connect_timeout=10
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
+    ports:
+      # Semua interface: diakses dari perangkat di jaringan sekolah, bukan hanya localhost.
+      - "0.0.0.0:${APP_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/api/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+    # Batas memori agar perilaku predictable di VM kecil; sesuaikan host.
+    deploy:
+      resources:
+        limits:
+          memory: 1g
+    networks: [exam]
+
+volumes:
+  postgres_prod_data:
+
+networks:
+  exam:
+    driver: bridge

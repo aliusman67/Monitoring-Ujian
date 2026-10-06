@@ -3,7 +3,9 @@ import { z } from 'zod';
 export const uuidSchema = z.string().uuid('Format ID tidak valid');
 
 export const paginationSchema = z.object({
-  page: z.coerce.number().int().min(1).default(1),
+  // Batas atas `page` menahan OFFSET astronomis: `?page=9e15` membuat Postgres
+  // memvalidasi angka di luar rentang dan mengubahnya menjadi error 500.
+  page: z.coerce.number().int().min(1).max(10_000).default(1),
   perPage: z.coerce.number().int().min(1).max(100).default(20),
   search: z.string().trim().max(120).optional(),
   sortBy: z.string().trim().max(40).optional(),

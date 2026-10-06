@@ -111,12 +111,32 @@ export const bulkAnswersSchema = z.object({
   answers: z.array(submitAnswerSchema).min(1).max(200),
 });
 
+/**
+ * Metadata pelanggaran dibatasi ketat karena payload ini disimpan mentah dan
+ * ditampilkan kembali ke panel guru (linimasa/detail peserta): tanpa batas,
+ * siswa bisa menaruh HTML/script raksasa (XSS stored di UI guru) atau JSON
+ * tak terhingga (pertumbuhan tabel). Hanya primitif non-string panjang & array
+ * bersarang yang diterima, maksimal 20 kunci dan 2 KB hasil serialisasi.
+ */
+const violationMetadataSchema = z
+  .record(z.union([z.string().max(120), z.number(), z.boolean(), z.null()]))
+  .refine((meta) => Object.keys(meta).length <= 20, 'metadata maksimal 20 kunci')
+  .refine((meta) => JSON.stringify(meta).length <= 2_000, 'metadata maksimal 2.000 karakter')
+  .optional();
+
 export const recordViolationSchema = z.object({
   type: z.nativeEnum(ViolationType),
   severity: z.nativeEnum(ViolationSeverity).optional(),
   durationMs: z.coerce.number().int().min(0).max(86_400_000).optional(),
-  metadata: z.record(z.unknown()).optional(),
-  screenshotUrl: z.string().url().max(500).optional(),
+  metadata: violationMetadataSchema,
+  // .url() WHATWG menerima skrip seperti javascript: - batasi ke http/https
+  // murni agar URL tidak bisa dipakai sebagai vektor XSS/tracking di UI guru.
+  screenshotUrl: z
+    .string()
+    .url('URL tangkapan layar tidak valid')
+    .max(500)
+    .refine((url) => /^https?:\/\//i.test(url), 'URL tangkapan layar harus http/https')
+    .optional(),
   /** Waktu deteksi di perangkat; server menolak nilai di masa depan. */
   detectedAt: dateTimeSchema.optional(),
 });

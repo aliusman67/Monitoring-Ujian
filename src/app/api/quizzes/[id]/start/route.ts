@@ -1,11 +1,13 @@
 import { ParticipantStatus, QuizStatus } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
+import { assertSignedRequest } from '@/lib/signature';
 import { writeAudit } from '@/lib/audit';
 import { publish } from '@/lib/services/event-bus';
 import { materializeParticipants } from '@/lib/services/participant';
 import { shuffle } from '@/lib/services/scoring';
+import { rateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +23,12 @@ type RouteContext = { params: Promise<{ id: string }> };
  */
 export const POST = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
+  // Tombol start mengubah nasib seluruh sesi ujian - wajib bertanda tangan
+  // (pada mode jwt/all) agar tidak bisa dipicu/direplay dari luar aplikasi guru.
+  await assertSignedRequest(request, auth);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
+  await rateLimit(`quiz-start:${id}`, 10, 60);
 
   const quiz = await prisma.quiz.findUnique({
     where: { id },

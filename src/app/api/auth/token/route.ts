@@ -4,7 +4,7 @@ import { generateToken, hashToken, verifyPassword } from '@/lib/crypto';
 import { signAccessToken, signRefreshToken } from '@/lib/jwt';
 import { loginSchema } from '@/lib/validators/auth';
 import { env } from '@/lib/env';
-import { rateLimit, resetRateLimit } from '@/lib/rate-limit';
+import { rateLimit, rateLimitIp, resetRateLimit } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
 
 export const dynamic = 'force-dynamic';
@@ -20,8 +20,8 @@ export const POST = handle(async (request: Request) => {
   const body = await parseBody(request, loginSchema);
   const ip = clientIp(request) ?? 'unknown';
 
-  rateLimit(`token:ip:${ip}`, 20, 300);
-  rateLimit(`token:email:${body.email}`, 8, 300);
+  await rateLimitIp('token', ip === 'unknown' ? undefined : ip, 20, 2_000, 300);
+  await rateLimit(`token:email:${body.email}`, 8, 300);
 
   const user = await prisma.user.findUnique({
     where: { email: body.email },
@@ -37,18 +37,21 @@ export const POST = handle(async (request: Request) => {
     },
   });
 
+  // Samakan durasi dengan menjalankan bcrypt walau email tak dikenal (hash dummy)
+  // agar side-channel waktu tidak membocorkan email yang terdaftar.
   const invalid = ApiError.unauthorized('Email atau password salah');
-  if (!user) throw invalid;
-
-  if (!(await verifyPassword(body.password, user.passwordHash))) {
-    writeAudit({
-      actorId: user.id,
-      action: 'auth.login_failed',
-      entityType: 'user',
-      entityId: user.id,
-      metadata: { strategy: 'jwt' },
-      request,
-    });
+  const passwordValid = await verifyPassword(body.password, user?.passwordHash);
+  if (!user || !passwordValid) {
+    if (user) {
+      writeAudit({
+        actorId: user.id,
+        action: 'auth.login_failed',
+        entityType: 'user',
+        entityId: user.id,
+        metadata: { strategy: 'jwt' },
+        request,
+      });
+    }
     throw invalid;
   }
 
@@ -86,7 +89,7 @@ export const POST = handle(async (request: Request) => {
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
 
-  resetRateLimit(`token:email:${body.email}`);
+  await resetRateLimit(`token:email:${body.email}`);
   writeAudit({
     actorId: user.id,
     action: 'auth.login',

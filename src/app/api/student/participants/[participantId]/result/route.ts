@@ -1,8 +1,9 @@
-import { ParticipantStatus, type ViolationType } from '@prisma/client';
+import { ParticipantStatus, QuizStatus, type ViolationType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
 import { groupByCategory } from '@/lib/violations';
+import { rateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,6 +18,8 @@ type RouteContext = { params: Promise<{ participantId: string }> };
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStudent(request);
   const { participantId } = await params;
+  assertUuid(participantId, 'Data hasil tidak ditemukan');
+  await rateLimit(`result:${participantId}`, 30, 60);
 
   const participant = await prisma.quizParticipant.findUnique({
     where: { id: participantId },
@@ -41,6 +44,7 @@ export const GET = handle(async (request: Request, { params }: RouteContext) => 
           showResult: true,
           passingScore: true,
           status: true,
+          scheduledEndAt: true,
           subject: { select: { code: true, name: true } },
           _count: { select: { questions: true } },
         },
@@ -97,6 +101,34 @@ export const GET = handle(async (request: Request, { params }: RouteContext) => 
       ...base,
       result: null,
       message: 'Nilai belum dipublikasikan oleh pengajar',
+    });
+  }
+
+  // Pembahasan & kunci jawaban TIDAK boleh keluar selama quiz masih berlangsung.
+  // Siswa yang submit lebih awal tidak boleh menerima isCorrect/explanation/opsi
+  // benar, karena dapat menyebarkannya ke rekan yang masih mengerjakan. Nilai
+  // (skor) tetap boleh ditampilkan; yang dikunci adalah bagian `review`.
+  //
+  // `showResult` adalah gerbang guru, gerbang ini adalah integritas quiz: review
+  // baru dikirim bila quiz sudah COMPLETED atau jadwal selesainya sudah lewat.
+  const quizStillLive =
+    participant.quiz.status === QuizStatus.ONGOING ||
+    (participant.quiz.status === QuizStatus.SCHEDULED &&
+      participant.quiz.scheduledEndAt > new Date());
+  if (quizStillLive) {
+    return ok({
+      ...base,
+      result: {
+        score: Number(participant.score),
+        rawPoints: participant.rawPoints,
+        maxPoints: participant.maxPoints,
+        correctCount: participant.correctCount,
+        wrongCount: participant.wrongCount,
+        unansweredCount: participant.unansweredCount,
+        isPassed: Number(participant.score) >= participant.quiz.passingScore,
+      },
+      review: null,
+      message: 'Pembahasan dan kunci jawaban baru dibuka setelah quiz berakhir',
     });
   }
 

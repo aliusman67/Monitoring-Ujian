@@ -27,8 +27,10 @@ function joinCode(length = 6): string {
 async function main() {
   const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'admin@smpn5.sch.id';
   const adminPassword = process.env.SEED_ADMIN_PASSWORD ?? 'Admin#12345';
-  const defaultPassword = await bcrypt.hash('Siswa#12345', 10);
-  const teacherPassword = await bcrypt.hash('Guru#12345', 10);
+  // Cost 12: samakan dengan kebijakan runtime (src/lib/crypto.ts) agar seed
+  // tidak menghasilkan hash yang lebih lemah dari hash buatan aplikasi.
+  const defaultPassword = await bcrypt.hash('Siswa#12345', 12);
+  const teacherPassword = await bcrypt.hash('Guru#12345', 12);
 
   // --- Admin ---------------------------------------------------------------
   const admin = await prisma.user.upsert({
@@ -36,7 +38,7 @@ async function main() {
     update: {},
     create: {
       email: adminEmail,
-      passwordHash: await bcrypt.hash(adminPassword, 10),
+      passwordHash: await bcrypt.hash(adminPassword, 12),
       fullName: 'Administrator Sekolah',
       role: Role.ADMIN,
       nip: '198001012005011001',

@@ -1,7 +1,7 @@
 import { Prisma, Role } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
 import { ApiError, handle, ok, parseBody } from '@/lib/http';
-import { requireAdmin, requireStaff } from '@/lib/auth';
+import { invalidateUserCache, requireAdmin, requireStaff } from '@/lib/auth';
 import { hashPassword } from '@/lib/crypto';
 import { writeAudit } from '@/lib/audit';
 import { uuidSchema } from '@/lib/validators/common';
@@ -80,6 +80,16 @@ export const PATCH = handle(async (request: Request, { params }: RouteContext) =
   const existing = await prisma.user.findUnique({ where: { id }, select: { id: true, role: true } });
   if (!existing) throw ApiError.notFound('Pengguna tidak ditemukan');
 
+  // Konsistensi identitas-role, sejajar dengan skema create: NIS milik siswa,
+  // NIP milik guru/admin. Tanpa ini PATCH bisa memasang NIP ke akun siswa atau
+  // menanggalkan identifier login yang dipakai pembangkit password default.
+  if (body.nis !== undefined && existing.role !== Role.STUDENT) {
+    throw ApiError.unprocessable('NIS hanya dapat dipasang pada akun siswa');
+  }
+  if (body.nip !== undefined && existing.role === Role.STUDENT) {
+    throw ApiError.unprocessable('NIP tidak dapat dipasang pada akun siswa');
+  }
+
   // Validasi keunikan dengan pesan jelas sebelum menyentuh database.
   if (body.email || body.nis || body.nip) {
     const [emailClash, nisClash, nipClash] = await Promise.all([
@@ -145,6 +155,9 @@ export const PATCH = handle(async (request: Request, { params }: RouteContext) =
 
   await prisma.$transaction(ops);
 
+  // Profil/aktivasi berubah -> buang cache bearer untuk user ini seketika.
+  invalidateUserCache(id);
+
   writeAudit({
     actorId: auth.user.id,
     action: 'user.update',
@@ -187,6 +200,8 @@ export const DELETE = handle(async (request: Request, { params }: RouteContext) 
     prisma.session.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
     prisma.refreshToken.updateMany({ where: { userId: id, revokedAt: null }, data: { revokedAt: now } }),
   ]);
+
+  invalidateUserCache(id);
 
   writeAudit({
     actorId: auth.user.id,

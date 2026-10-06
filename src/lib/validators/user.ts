@@ -67,14 +67,20 @@ export const listUsersSchema = paginationSchema.extend({
 
 export const importUsersQuerySchema = z.object({
   role: z.nativeEnum(Role),
-  /** Password awal bila kolom password tidak ada di berkas. */
-  defaultPassword: passwordSchema.optional(),
+  /**
+   * NB: `defaultPassword` TIDAK LAGI diterima lewat query string - kredensial
+   * di URL tersimpan di access log proxy/server. Field ini sekarang bagian
+   * dari body multipart (lihat route import).
+   */
   /** Bila true, baris dengan email/NIS yang sudah ada akan diperbarui. */
   upsert: z
     .enum(['true', 'false'])
     .default('false')
     .transform((value) => value === 'true'),
 });
+
+/** Validasi field `defaultPassword` dari multipart form-data. */
+export const importDefaultPasswordFieldSchema = passwordSchema;
 
 export const userTemplateQuerySchema = z.object({
   role: z.nativeEnum(Role).default(Role.STUDENT),

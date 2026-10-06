@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { ZodError, type TypeOf, type ZodTypeAny } from 'zod';
 import { Prisma } from '@prisma/client';
+import { env } from './env';
 
 /**
  * Bentuk respons seragam untuk seluruh endpoint:
@@ -16,6 +17,8 @@ export type ApiErrorCode =
   | 'CONFLICT'
   | 'UNPROCESSABLE'
   | 'RATE_LIMITED'
+  | 'SIGNATURE_INVALID'
+  | 'PAYLOAD_TOO_LARGE'
   | 'INTERNAL_ERROR';
 
 const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
@@ -26,6 +29,8 @@ const STATUS_BY_CODE: Record<ApiErrorCode, number> = {
   CONFLICT: 409,
   UNPROCESSABLE: 422,
   RATE_LIMITED: 429,
+  SIGNATURE_INVALID: 401,
+  PAYLOAD_TOO_LARGE: 413,
   INTERNAL_ERROR: 500,
 };
 
@@ -58,7 +63,20 @@ export class ApiError extends Error {
   static unprocessable(message: string, details?: unknown) {
     return new ApiError('UNPROCESSABLE', message, details);
   }
+  static signatureInvalid(message = 'Tanda tangan request tidak valid, kedaluwarsa, atau merupakan replay') {
+    return new ApiError('SIGNATURE_INVALID', message);
+  }
+  static payloadTooLarge(message = 'Ukuran body melebihi batas') {
+    return new ApiError('PAYLOAD_TOO_LARGE', message);
+  }
 }
+
+/**
+ * Batas keras ukuran body JSON yang di-parse `parseBody`. Tanpa ini, klien
+ * (atau skrip jahat yang sudah punya token valid) bisa mengirim payload
+ * puluhan MB yang di-buffer penuh sebelum zod sempat menolak.
+ */
+export const MAX_JSON_BODY_BYTES = 1_048_576; // 1 MB
 
 export interface PageMeta {
   page: number;
@@ -145,11 +163,24 @@ export function handle<Args extends unknown[]>(
 export async function parseBody<S extends ZodTypeAny>(
   request: Request,
   schema: S,
+  maxBytes: number = MAX_JSON_BODY_BYTES,
 ): Promise<TypeOf<S>> {
+  // Tolak berdasarkan header sebelum body di-buffer; bila header absen
+  // (chunked) ukuran diperiksa setelah terbaca.
+  const declared = Number.parseInt(request.headers.get('content-length') ?? '', 10);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    throw ApiError.payloadTooLarge(`Body maksimal ${Math.floor(maxBytes / 1024)} KB`);
+  }
+
   let raw: unknown;
   try {
-    raw = await request.json();
-  } catch {
+    const text = await request.text();
+    if (text.length > maxBytes) {
+      throw ApiError.payloadTooLarge(`Body maksimal ${Math.floor(maxBytes / 1024)} KB`);
+    }
+    raw = JSON.parse(text);
+  } catch (error) {
+    if (error instanceof ApiError) throw error;
     throw new ApiError('VALIDATION_ERROR', 'Body harus berupa JSON yang valid');
   }
   return schema.parse(raw);
@@ -165,13 +196,41 @@ export function buildPageMeta(page: number, perPage: number, total: number): Pag
   return { page, perPage, total, totalPages: Math.max(1, Math.ceil(total / perPage)) };
 }
 
+/**
+ * IP pengirim. `x-forwarded-for` HANYA dipercaya bila TRUST_PROXY aktif
+ * (API berada di belakang reverse proxy yang menimpa header tersebut).
+ * Tanpa proxy, header itu bisa dipalsukan per-request sehingga pembatasan
+ * laju per-IP menjadi hiasan belaka.
+ */
 export function clientIp(request: Request): string | undefined {
-  const headers = request.headers;
-  const forwarded = headers.get('x-forwarded-for');
-  if (forwarded) return forwarded.split(',')[0]!.trim();
-  return headers.get('x-real-ip') ?? undefined;
+  if (env.trustProxy) {
+    const forwarded = request.headers.get('x-forwarded-for');
+    if (forwarded) {
+      // Ambil hop TERAKHIR yang ditambahkan proxy kita sendiri, bukan nilai
+      // pertama yang sepenuhnya dikendalikan klien.
+      const hops = forwarded.split(',').map((hop) => hop.trim()).filter(Boolean);
+      const last = hops[hops.length - 1];
+      if (last) return last;
+    }
+    const realIp = request.headers.get('x-real-ip');
+    if (realIp) return realIp;
+  }
+  return undefined;
 }
 
 export function userAgent(request: Request): string | undefined {
   return request.headers.get('user-agent')?.slice(0, 500) ?? undefined;
+}
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Validasi parameter dinamis route (`{id}`, `{participantId}`) sebelum masuk
+ * ke Prisma. Tanpa ini, nilai bukan-UUID memicu P2023 yang berakhir sebagai
+ * 500 - membanjiri log dan mudah dipakai untuk noise. Bentuk 404 dipilih agar
+ * tidak memberi sinyal berbeda dari ID yang memang tidak ada.
+ */
+export function assertUuid(value: string, message = 'Data tidak ditemukan'): string {
+  if (!UUID_RE.test(value)) throw ApiError.notFound(message);
+  return value;
 }

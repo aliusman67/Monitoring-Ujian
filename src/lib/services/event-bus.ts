@@ -1,11 +1,20 @@
+import { getRedis, getRedisSubscriber, key, NODE_ID } from '../redis';
+
 /**
- * Bus event in-memory untuk live monitoring (Server-Sent Events).
+ * Bus event untuk live monitoring (Server-Sent Events).
  *
- * BATASAN: state ini hanya hidup di satu proses Node. Jika API di-deploy
- * multi-instance atau serverless, ganti implementasi `publish`/`subscribe`
- * dengan Redis Pub/Sub (atau Postgres LISTEN/NOTIFY) tanpa mengubah
- * pemanggilnya. Untuk dev via docker-compose (satu container) ini sudah cukup,
- * dan endpoint polling `/monitor` tetap tersedia sebagai fallback klien mobile.
+ * Dua lapisan di balik antarmuka yang sama:
+ *   1. Dispatch lokal (Map in-memory) - selalu jalan, nol latensi untuk
+ *      listener pada proses yang sama.
+ *   2. Redis Pub/Sub (bila REDIS_URL diset) - event dari proses A sampai ke
+ *      guru yang streaming di proses B. Payload ditandai NODE_ID pengirim dan
+ *      diabaikan oleh pengirim itu sendiri karena ia sudah dispatch lokal,
+ *      sehingga tidak ada duplikasi/frame loop.
+ *
+ * Redis mati atau tidak dikonfigurasi => perilaku persis seperti versi lama:
+ * hanya instance yang memegang request siswa yang bisa menerbitkan event ke
+ * listener di proses yang sama. Endpoint polling `/monitor` tetap fallback
+ * resmi untuk klien mobile.
  */
 
 export type MonitorEventType =
@@ -34,14 +43,74 @@ const globalForBus = globalThis as unknown as {
 
 const channels: Map<string, Set<Listener>> = (globalForBus.__monitorBus ??= new Map());
 
+const channelName = (quizId: string) => key('monitor', quizId);
+
+function dispatchLocal(event: MonitorEvent): void {
+  const listeners = channels.get(event.quizId);
+  if (!listeners?.size) return;
+  for (const listener of listeners) {
+    try {
+      listener(event);
+    } catch (error) {
+      console.error('[event-bus] listener gagal:', error);
+    }
+  }
+}
+
+let subscriberWired = false;
+
+/** Pasang handler 'message' pada koneksi subscriber - cukup sekali per proses. */
+function ensureSubscriber(): boolean {
+  const sub = getRedisSubscriber();
+  if (!sub) return false;
+  if (!subscriberWired) {
+    subscriberWired = true;
+    sub.on('message', (channel: string, raw: string) => {
+      try {
+        const parsed = JSON.parse(raw) as { node: string; event: MonitorEvent };
+        // Event dari proses sendiri sudah di-dispatch lokal saat publish.
+        if (parsed.node === NODE_ID) return;
+        dispatchLocal(parsed.event);
+      } catch (error) {
+        console.warn('[event-bus] pesan Redis tidak dapat dibaca:', (error as Error).message);
+      }
+    });
+    // Setelah Redis sempat down lalu pulih: langganan hilang dari sisi server,
+    // ioredis mengembalikan (autoResubscribe), tetapi pastikan juga quiz yang
+    // masih punya listener lokal ikut di-resubscribe.
+    sub.on('ready', () => {
+      for (const quizId of channels.keys()) {
+        sub.subscribe(channelName(quizId)).catch(() => undefined);
+      }
+    });
+  }
+  return true;
+}
+
 export function subscribe(quizId: string, listener: Listener): () => void {
   const listeners = channels.get(quizId) ?? new Set<Listener>();
+  const wasEmpty = listeners.size === 0;
   listeners.add(listener);
   channels.set(quizId, listeners);
 
+  // Langganan Redis hanya dibuat saat ada pendengar lokal pertama di quiz ini
+  // (hemat koneksi) dan dilepas saat pendengar terakhir pergi.
+  if (wasEmpty && ensureSubscriber()) {
+    getRedisSubscriber()
+      ?.subscribe(channelName(quizId))
+      .catch((error) => console.warn('[event-bus] subscribe Redis gagal:', (error as Error).message));
+  }
+
   return () => {
     listeners.delete(listener);
-    if (listeners.size === 0) channels.delete(quizId);
+    if (listeners.size === 0) {
+      channels.delete(quizId);
+      if (getRedisSubscriber()) {
+        getRedisSubscriber()!
+          .unsubscribe(channelName(quizId))
+          .catch(() => undefined);
+      }
+    }
   };
 }
 
@@ -50,17 +119,18 @@ export function publish(
   type: MonitorEventType,
   payload: Record<string, unknown> = {},
 ): void {
-  const listeners = channels.get(quizId);
-  if (!listeners?.size) return;
-
   const event: MonitorEvent = { type, quizId, payload, at: new Date().toISOString() };
-  for (const listener of listeners) {
-    try {
-      listener(event);
-    } catch (error) {
-      console.error('[event-bus] listener gagal:', error);
-    }
-  }
+
+  dispatchLocal(event);
+
+  const redis = getRedis();
+  if (!redis || redis.status !== 'ready') return;
+
+  // Fire-and-forget: kegagalan publish tidak boleh membatalkan request bisnis
+  // yang event-nya cuma indikator monitoring.
+  redis
+    .publish(channelName(quizId), JSON.stringify({ node: NODE_ID, event }))
+    .catch((error) => console.warn('[event-bus] publish Redis gagal:', (error as Error).message));
 }
 
 export function subscriberCount(quizId: string): number {

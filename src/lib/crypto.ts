@@ -1,14 +1,23 @@
 import bcrypt from 'bcryptjs';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 
-const BCRYPT_ROUNDS = 10;
+const BCRYPT_ROUNDS = 12;
+
+/**
+ * Hash dummy dengan biaya setara hash asli. Dipakai saat email tidak
+ * terdaftar supaya waktu respons login tidak membocorkan akun mana yang
+ * ada (user enumeration lewat side-channel waktu).
+ */
+const DUMMY_HASH = bcrypt.hashSync(randomBytes(16).toString('hex'), BCRYPT_ROUNDS);
 
 export function hashPassword(plain: string): Promise<string> {
   return bcrypt.hash(plain, BCRYPT_ROUNDS);
 }
 
-export function verifyPassword(plain: string, hash: string): Promise<boolean> {
-  return bcrypt.compare(plain, hash);
+export async function verifyPassword(plain: string, hash: string | undefined): Promise<boolean> {
+  // Tanpa user, tetap jalankan bcrypt memakai hash dummy agar durasi request
+  // seragam; hasil selalu false karena hash dummy tak cocok dengan apa pun.
+  return bcrypt.compare(plain, hash ?? DUMMY_HASH);
 }
 
 /** Token opaque untuk session cookie, refresh token, dan reset password. */

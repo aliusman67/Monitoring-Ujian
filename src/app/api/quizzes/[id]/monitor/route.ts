@@ -1,10 +1,11 @@
 import { ParticipantStatus, type ViolationType } from '@prisma/client';
 import { prisma } from '@/lib/prisma';
-import { ApiError, handle, ok } from '@/lib/http';
+import { ApiError, assertUuid, handle, ok } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { autoSubmitExpired, TERMINAL_STATUSES } from '@/lib/services/participant';
 import { groupByCategory } from '@/lib/violations';
 import { effectiveStatus } from '@/lib/services/quiz-schedule';
+import { rateLimit } from '@/lib/rate-limit';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +27,10 @@ const STALE_HEARTBEAT_MS = 45_000;
 export const GET = handle(async (request: Request, { params }: RouteContext) => {
   const auth = await requireStaff(request);
   const { id } = await params;
+  assertUuid(id, 'Quiz tidak ditemukan');
+  // Live monitoring idealnya lewat SSE; polling dibatasi agar query berat
+  // (satu full-scan peserta + groupBy pelanggaran) tidak bisa digencet.
+  await rateLimit(`monitor:${auth.user.id}:${id}`, 120, 60);
 
   const quiz = await prisma.quiz.findUnique({
     where: { id },
