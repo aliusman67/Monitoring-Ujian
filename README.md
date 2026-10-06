@@ -1,59 +1,189 @@
-# Exam Monitoring API
+# Monitoring Ujian (Exam Monitoring)
 
-Backend API untuk aplikasi web dan mobile monitoring ujian sekolah. Dibangun dengan Next.js 15 (App Router), Prisma, dan PostgreSQL.
+Backend API + web untuk aplikasi monitoring ujian sekolah, dirancang untuk
+ujian berskala besar (±1200–1500 siswa serentak). Melayani dua jenis klien:
+**aplikasi web** (dashboard admin/guru, session cookie) dan **aplikasi mobile
+Flutter** (siswa/pengawas, JWT Bearer + tanda tangan HMAC).
 
-## Ringkasan teknis
+## Tech Stack
 
-| Komponen | Pilihan |
-|---|---|
-| Runtime | Next.js 15 App Router, Route Handlers |
-| Basis data | PostgreSQL 16 |
-| ORM | Prisma 6 |
-| Auth web | Session cookie `httpOnly` + CSRF double-submit |
-| Auth API/mobile | JWT access token + refresh token dengan rotasi |
-| Integritas request | Tanda tangan HMAC-SHA256 + anti-replay (opsional, `SIGNATURE_ENFORCE`) |
-| Validasi | Zod |
-| Realtime | Server-Sent Events, dengan fallback polling |
-| Import/export | CSV (PapaParse) dan Excel (SheetJS) |
+| Layer | Teknologi | Keterangan |
+|---|---|---|
+| Web & API | **React 19** + **Next.js 15** (App Router) | Satu aplikasi: backend = Route Handlers di `src/app/api/**`, web = halaman React (`/docs` Swagger UI) |
+| Bahasa/Runtime | **TypeScript 5.7**, Node.js 22 | |
+| Basis data | **PostgreSQL 16** | Container `postgres:16-alpine`, tuning via compose |
+| ORM | **Prisma 6** | Schema `prisma/schema.prisma`, migrasi `prisma/migrations/`, seed `prisma/seed.ts` |
+| Cache & state bersama | **Redis 7** (ioredis) | Rate limit, nonce anti-replay, pub/sub SSE. OPSIONAL — kosong/mati → fallback in-memory |
+| Validasi | Zod | `src/lib/validators/*` |
+| Auth | jose (JWT) + bcryptjs | Cookie session + CSRF (web); JWT access/refresh rotasi (mobile) |
+| Realtime | Server-Sent Events | `/api/quizzes/{id}/monitor/stream`, fallback polling |
+| Import/Export | PapaParse (CSV), SheetJS (XLSX) | User & soal |
+| Mobile | **Flutter** (proyek terpisah) | Android/iOS untuk siswa & pengawas |
+| Deployment | Docker & Docker Compose | Stack dev (hot reload) dan prod (Next standalone) |
 
-## Menjalankan dengan Docker
+## Struktur Proyek
 
-Prasyarat: Docker Desktop (atau Colima/OrbStack) terpasang dan berjalan.
+```
+src/app/api/**        Seluruh endpoint backend (auth, quizzes, student, monitor,
+                      users, questions, dashboard, health, docs)
+src/app/page.tsx      Halaman placeholder; src/app/docs = Swagger UI
+src/lib/              auth, jwt, session, signature, rate-limit, redis, prisma,
+                      env, http (envelope respons), audit, violations, openapi
+src/lib/validators/   Skema Zod per domain (auth, user, quiz, question, master)
+src/lib/services/     Logika bisnis (scoring, answers, participant, quiz-payload,
+                      quiz-schedule, event-bus, spreadsheet)
+prisma/               schema.prisma, migrations/, seed.ts
+scripts/              smoke-test.sh, verify-signature.ts (dijalankan dari host)
+docs/                 API.md, SECURITY.md, PERFORMANCE.md, ERD.md
+Dockerfile            Multi-stage: target development | builder | production
+docker-compose.yml    Stack DEVELOPMENT (hot reload)
+docker-compose.prod.yml  Stack PRODUKSI (standalone, non-root, healthcheck)
+```
+
+## Prasyarat
+
+- **Docker Desktop** (atau Colima / OrbStack) aktif — cara termudah, semua
+  dependency (PostgreSQL, Redis) ikut terpasang; **atau**
+- Tanpa Docker: **Node.js 20+** dan **PostgreSQL 16** yang sudah berjalan.
+
+---
+
+## Setup Proyek
+
+### A. Dengan Docker (disarankan)
 
 ```bash
-cp .env.example .env     # sesuaikan bila perlu
+# 1. Siapkan environment — nilai default .env.example cukup untuk development
+cp .env.example .env
+
+# 2. Build & jalankan stack dev:
+#    postgres + redis + prisma migrate deploy + seed + next dev (hot reload)
 docker compose up -d --build
-```
 
-Perintah di atas menjalankan PostgreSQL, menerapkan migrasi, mengisi data seed, lalu menyalakan API di `http://localhost:3000`.
-
-```bash
+# 3. Verifikasi (tunggu ±30 detik untuk migrasi + seed pertama kali)
 curl http://localhost:3000/api/health
+#    {"success":true,"data":{"status":"healthy","database":"up",...}}
 ```
 
-Perintah lain yang sering dipakai:
+Akses:
+
+| Layanan | URL |
+|---|---|
+| API | `http://localhost:3000/api/...` (juga dari LAN: `http://<ip-mesin>:3000`) |
+| Swagger UI | `http://localhost:3000/docs` |
+| Health | `http://localhost:3000/api/health` |
+| Adminer (opsional) | `docker compose --profile tools up -d adminer` → `http://localhost:8080` |
+| Prisma Studio | `docker compose exec api npx prisma studio --port 5555` |
+
+Perintah sehari-hari:
 
 ```bash
-docker compose logs -f api              # ikuti log API
-docker compose exec api npx prisma studio --port 5555   # jelajahi data
-docker compose --profile tools up -d adminer            # UI database di :8080
-docker compose down                     # hentikan
-docker compose down -v                  # hentikan dan hapus data database
+docker compose logs -f api     # ikuti log API
+docker compose restart api     # restart API saja
+docker compose down            # hentikan (data database tetap ada di volume)
+docker compose down -v         # hentikan + HAPUS data database
 ```
 
-## Menjalankan tanpa Docker
+> **Penting — menambah/mengubah dependency:** compose memakai volume anonim
+> untuk `/app/node_modules`, sehingga rebuild saja TIDAK memasang dependency
+> baru. Gunakan:
+> ```bash
+> docker compose up -d --build --force-recreate -V api
+> ```
 
-Butuh Node.js 20+ dan PostgreSQL yang sudah berjalan.
+> **Perubahan schema Prisma:** edit `prisma/schema.prisma`, lalu dari host
+> jalankan `npm run db:migrate` (butuh DATABASE_URL ke postgres yang di-expose
+> di `127.0.0.1:5432`) atau di dalam container:
+> `docker compose exec api npx prisma migrate dev`. Commit folder migrasinya.
+
+### B. Tanpa Docker
 
 ```bash
+# 1. Install dependency
 npm install
-cp .env.example .env     # arahkan DATABASE_URL ke PostgreSQL Anda
+
+# 2. Siapkan environment — arahkan DATABASE_URL ke PostgreSQL Anda
+cp .env.example .env
+#    contoh: DATABASE_URL="postgresql://user:pass@localhost:5432/exam_monitoring?schema=public"
+
+# 3. Buat skema database + isi data awal
 npx prisma migrate deploy
 npm run db:seed
+
+# 4. Jalankan (hot reload di http://localhost:3000)
 npm run dev
 ```
 
-## Akun hasil seed
+Redis tidak wajib di mode ini: biarkan `REDIS_URL` kosong dan rate limit /
+event bus berjalan in-memory (cukup untuk satu proses).
+
+### C. Produksi
+
+```bash
+# 1. Isi .env dengan secret ASLI (bukan placeholder)
+cp .env.example .env
+openssl rand -base64 48   # jalankan 2x untuk JWT_ACCESS_SECRET & JWT_REFRESH_SECRET
+#    wajib juga: POSTGRES_USER, POSTGRES_PASSWORD
+
+# 2. Build & jalankan stack produksi (Next standalone, non-root, healthcheck)
+docker compose -f docker-compose.prod.yml up -d --build
+
+# 3. Terapkan migrasi + seed SEKALI per release
+docker compose -f docker-compose.prod.yml run --rm migrate
+```
+
+Aturan stack produksi:
+
+- **Jangan pernah `npm run dev` / stack dev untuk ujian nyata** — mode dev
+  meng-compile per request dan boros CPU.
+- Jalankan file prod **sendiri** (`-f docker-compose.prod.yml` saja, jangan
+  digabung `-f` ganda dengan compose dev — merge compose meng-append
+  ports/volumes dan merusak definisi produksi).
+- Postgres & Redis TIDAK dipublish ke host; hanya terjangkau dari network
+  internal compose.
+- Scale-out: `docker compose -f docker-compose.prod.yml up -d --scale api=2`
+  — WAJIB `REDIS_URL` aktif, dan jaga
+  `PRISMA_CONNECTION_LIMIT × jumlah replika < max_connections` Postgres (400).
+
+---
+
+## Environment Variable
+
+Lengkap & berkomentar di [`.env.example`](.env.example). Yang paling penting:
+
+| Variabel | Default dev | Keterangan |
+|---|---|---|
+| `DATABASE_URL` | — | Koneksi PostgreSQL + pool: `connection_limit=30&pool_timeout=10000` |
+| `PRISMA_CONNECTION_LIMIT` | `30` | Ukuran pool per instance API |
+| `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | placeholder | **Wajib diganti di produksi**: `openssl rand -base64 48` |
+| `REDIS_URL` | kosong | Kosong/tidak diset → compose otomatis pakai `redis://redis:6379`; tanpa Docker → in-memory. Isi eksplisit hanya untuk Redis eksternal |
+| `SIGNATURE_ENFORCE` | `off` | `off|warn|jwt|all` — penegakan tanda tangan HMAC (lihat docs/API.md) |
+| `API_SIGNATURE_SECRET` | kosong | Wajib diisi bila `SIGNATURE_ENFORCE != off` |
+| `CORS_ORIGIN` | `*` | Set domain frontend asli di produksi |
+| `TRUST_PROXY` | `true` | Set `false` bila API terpapar langsung tanpa reverse proxy |
+| `APP_PORT`, `POSTGRES_PORT`, `POSTGRES_USER/PASSWORD/DB` | 3000/5432 | Port & kredensial container |
+| `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS`, `SESSION_TTL_HOURS` | 30/30/12 | Umur token & session |
+
+## Perintah npm
+
+```bash
+npm run dev          # next dev (hot reload) di :3000
+npm run build        # prisma generate && next build (standalone)
+npm run start        # next start
+npm run lint         # next lint
+npm run typecheck    # tsc --noEmit
+
+npm run db:generate  # prisma generate (setelah ubah schema)
+npm run db:migrate   # prisma migrate dev (buat migrasi baru; dev saja)
+npm run db:deploy    # prisma migrate deploy (terapkan migrasi; produksi)
+npm run db:seed      # tsx prisma/seed.ts
+npm run db:studio    # prisma studio
+```
+
+Gunakan `db:migrate` (bukan `db:push`) setiap mengubah schema agar migrasi
+ter-commit dan bisa diterapkan di produksi.
+
+## Akun Hasil Seed (development)
 
 | Role | Email | Password |
 |---|---|---|
@@ -61,24 +191,24 @@ npm run dev
 | Guru | `budi.guru@smpn5.sch.id` | `Guru#12345` |
 | Siswa | `siswa20251000@smpn5.sch.id` | `Siswa#12345` |
 
-Ganti kredensial ini sebelum dipakai di lingkungan nyata.
+Ganti kredensial ini sebelum dipakai di lingkungan nyata; **jangan jalankan
+seed di produksi**.
 
-## Dua jalur autentikasi
+## Autentikasi — Dua Jalur
 
-Backend melayani dua jenis klien, masing-masing dengan mekanisme yang sesuai.
+Semua endpoint menerima kedua jalur; header `Authorization` diperiksa lebih
+dulu (resolver tunggal: `src/lib/auth.ts`).
 
-### Jalur 1 — session cookie (aplikasi web)
-
-Dipakai dashboard admin dan guru. Status session disimpan di tabel `sessions`, sehingga akses dapat dicabut seketika saat pengguna dinonaktifkan.
+### Jalur 1 — Session cookie (aplikasi web)
 
 ```bash
-# login
 curl -c cookies.txt -X POST http://localhost:3000/api/auth/login \
   -H 'Content-Type: application/json' \
   -d '{"email":"admin@smpn5.sch.id","password":"Admin#12345"}'
 ```
 
-Respons memuat `session.csrfToken`. Setiap request yang mengubah data wajib mengirim token itu kembali:
+Respons memuat `session.csrfToken`. Request yang mengubah data wajib
+mengirimnya kembali:
 
 ```bash
 curl -b cookies.txt -X POST http://localhost:3000/api/quizzes \
@@ -87,9 +217,7 @@ curl -b cookies.txt -X POST http://localhost:3000/api/quizzes \
   -d '{ ... }'
 ```
 
-Request GET tidak memerlukan header CSRF.
-
-### Jalur 2 — JWT Bearer (aplikasi mobile dan integrasi API)
+### Jalur 2 — JWT Bearer (mobile Flutter & integrasi API)
 
 ```bash
 curl -X POST http://localhost:3000/api/auth/token \
@@ -97,27 +225,19 @@ curl -X POST http://localhost:3000/api/auth/token \
   -d '{"email":"siswa20251000@smpn5.sch.id","password":"Siswa#12345","deviceId":"android-123"}'
 ```
 
-Respons berisi `tokens.accessToken` (umur 30 menit) dan `tokens.refreshToken` (umur 30 hari).
+- `tokens.accessToken` — umur 30 menit, kirim sebagai `Authorization: Bearer <token>`.
+- `tokens.refreshToken` — umur 30 hari, **dirotasi setiap dipakai** lewat
+  `POST /api/auth/refresh`. Token lama yang dipakai ulang = indikasi pencurian
+  → seluruh token pengguna langsung dicabut.
 
-```bash
-curl http://localhost:3000/api/auth/me -H 'Authorization: Bearer <accessToken>'
-```
+### Lapisan tambahan — tanda tangan HMAC
 
-Saat access token kedaluwarsa, tukar lewat `POST /api/auth/refresh`. Refresh token dirotasi setiap kali dipakai; token lama yang dipakai ulang dianggap indikasi pencurian dan seluruh token milik pengguna itu langsung dicabut.
+Endpoint pengerjaan ujian & lifecycle quiz dapat mewajibkan header
+`x-signature`, `x-signature-timestamp`, `x-signature-nonce` (HMAC-SHA256,
+anti-replay). Mode: `SIGNATURE_ENFORCE=off|warn|jwt|all`. Format kanonik &
+contoh klien: `docs/API.md` §"Tanda tangan request".
 
-Kedua jalur dilayani oleh resolver yang sama (`src/lib/auth.ts`), jadi setiap endpoint menerima keduanya. Header `Authorization` diperiksa lebih dulu.
-
-### Lapisan tambahan — tanda tangan request (HMAC)
-
-Endpoint pengerjaan ujian dan lifecycle quiz dapat mewajibkan tanda tangan
-HMAC-SHA256 per request (`x-signature`, `x-signature-timestamp`,
-`x-signature-nonce`) sehingga payload yang diubah di tengah jalan (tamper) atau
-request yang dikirim ulang (replay) ditolak server. Format kanonik, mode
-penegakan (`SIGNATURE_ENFORCE=off|warn|jwt|all`), dan contoh klien ada di
-`docs/API.md` bagian **Tanda tangan request**; verifikasi logikanya:
-`npx tsx scripts/verify-signature.ts`.
-
-## Bentuk respons
+## Bentuk Respons
 
 Sukses:
 
@@ -131,76 +251,76 @@ Gagal:
 { "success": false, "error": { "code": "VALIDATION_ERROR", "message": "Data yang dikirim tidak valid", "details": { "email": "Format email tidak valid" } } }
 ```
 
-Kode error: `VALIDATION_ERROR` (422), `UNAUTHORIZED` (401), `FORBIDDEN` (403), `NOT_FOUND` (404), `CONFLICT` (409), `RATE_LIMITED` (429), `SIGNATURE_INVALID` (401), `PAYLOAD_TOO_LARGE` (413), `INTERNAL_ERROR` (500).
+Kode error: `VALIDATION_ERROR` (422), `UNAUTHORIZED` (401), `FORBIDDEN` (403),
+`NOT_FOUND` (404), `CONFLICT` (409), `RATE_LIMITED` (429),
+`SIGNATURE_INVALID` (401), `PAYLOAD_TOO_LARGE` (413), `INTERNAL_ERROR` (500).
+
+## Aplikasi Mobile (Flutter)
+
+Aplikasi Flutter berada di **repo terpisah** dan mengonsumsi API ini. Kontrak
+yang harus dijaga saat mengubah backend:
+
+1. Login `POST /api/auth/token` dengan `deviceId` → simpan access/refresh token
+   di secure storage; refresh via `POST /api/auth/refresh` (rotasi).
+2. Header signature HMAC per request bila `SIGNATURE_ENFORCE=jwt|all`
+   (helper klien: `src/lib/signature-client.ts`).
+3. Alur ujian: `POST /api/student/quizzes/join` → `GET .../questions` →
+   `POST .../answers` (autosave batch, idempoten) → `POST .../violations` →
+   `POST .../heartbeat` (tiap 15 detik) → `POST .../submit`.
+4. Jenis pelanggaran mobile: `APP_BACKGROUND`, `SPLIT_SCREEN`,
+   `NOTIFICATION_SHADE`, `LOCK_SCREEN`, `INCOMING_CALL`, `SCREENSHOT_TAKEN`,
+   `SCREEN_RECORDING`, `USB_DEBUGGING`, `ROOT_OR_JAILBREAK`,
+   `EMULATOR_DETECTED`, `PERMISSION_REVOKED`, `NETWORK_DISCONNECT` — kirim
+   dengan `metadata.platform/model/osVersion`.
+
+Detail request/response: `docs/API.md` §"Sisi siswa (web dan mobile)".
 
 ## Verifikasi
 
-Setelah container berjalan, jalankan smoke test untuk memastikan alur utama bekerja. Skrip ini menguji kedua jalur auth lalu satu siklus quiz penuh: buat → publish → siswa bergabung → start → jawab → pelanggaran → monitoring → akhiri → hasil → export.
-
 ```bash
-brew install jq          # bila belum ada
-./scripts/smoke-test.sh
+brew install jq                       # bila belum ada
+./scripts/smoke-test.sh               # E2E: kedua jalur auth + siklus quiz penuh
+npx tsx scripts/verify-signature.ts   # 9 kasus logika HMAC, tanpa container
+npm run typecheck && npm run lint     # kualitas kode
 ```
 
-Terlepas dari container, logika tanda tangan HMAC dapat diverifikasi langsung:
+## Ujian Skala Besar (1000+ siswa serentak)
 
-```bash
-npx tsx scripts/verify-signature.ts   # 9 kasus: sah, tamper, replay, kedaluwarsa, mode
-```
+Kapasitas teruji desain: ±1200–1500 siswa online bersamaan dengan heartbeat
+15 detik di atas Postgres + Redis dalam Docker (VM 4 vCPU / 8 GB).
 
-## Dokumentasi lain
+| Titik panas (1231 siswa) | Mitigasi di kode |
+|---|---|
+| Auth Bearer per request | Cache profil in-process TTL 30 dtk (`src/lib/auth.ts`) |
+| Heartbeat 15 dtk | Select sempit + tulis `lastSeenAt` di-throttle >20 dtk |
+| GET soal serentak saat Start | Payload quiz di-cache 60 dtk (`src/lib/services/quiz-payload.ts`) |
+| Deadline serentak + sweep | `updateMany` atomik + recompute batch + lock anti sweep ganda |
+| Pool koneksi | `connection_limit=30` per instance; Postgres `max_connections` 300–400 |
 
-- **Dokumentasi interaktif**: `http://localhost:3000/docs` (Swagger UI — coba endpoint langsung dari browser; Authorize dengan access token dari `/api/auth/token`)
-- **Spesifikasi OpenAPI 3.0**: `GET /api/docs/openapi.json` (source: `src/lib/openapi.ts`; bisa diimpor ke Postman/Insomnia atau dipakai untuk codegen)
-- `docs/API.md` — daftar endpoint + lampiran detail request/response per endpoint
-- `docs/SECURITY.md` — postur keamanan, hasil audit & perbaikan, checklist produksi
-- `docs/PERFORMANCE.md` — kapasitas 1231 siswa, titik panas & mitigasi, runbook hari ujian
-- `docs/ERD.md` — diagram relasi dan alasan di balik keputusan desain basis data
-- `prisma/schema.prisma` — sumber kebenaran skema
+Runbook hari ujian lengkap: `docs/PERFORMANCE.md`.
 
-## Ujian skala besar (1000+ siswa serentak)
+## Catatan Sebelum Produksi
 
-Kapasitas teruji desain: ±1200-1500 siswa online bersamaan dengan heartbeat
-15 detik di atas Postgres + Redis dalam Docker yang sama (VM 4 vCPU / 8 GB).
-Titik panas dan mitigasinya di kode:
+1. **Email reset password belum ada** — tautan dicetak ke log server.
+   Integrasi SMTP: `src/app/api/auth/forgot-password/route.ts`.
+2. **Secret JWT di `.env.example` adalah contoh** — buat baru dengan
+   `openssl rand -base64 48`.
+3. **CORS masih `*`** — setel `CORS_ORIGIN` ke domain frontend sebenarnya.
+4. **`TRUST_PROXY` default `true`** — setel `false` bila API terpapar langsung
+   ke internet tanpa proxy.
+5. **Jangan jalankan seed di produksi** — kredensialnya terdokumentasi publik.
+6. **Deteksi pelanggaran berjalan di sisi klien** — indikator untuk pengawas,
+   bukan bukti mutlak; aktifkan minimal `SIGNATURE_ENFORCE=warn` untuk
+   mendeteksi kejanggalan.
 
-| Titik panas (1231 siswa) | Sebelum | Sekarang |
-|---|---|---|
-| Autentikasi Bearer per request | 1 query `users` per heartbeat/autosave (±80-100 q/s sia-sia) | cache profil in-process TTL 30 dtk (`src/lib/auth.ts`), invalidasi seketika saat admin mengubah akun |
-| Heartbeat | join berat + tulis `lastSeenAt` tiap 15 dtk | select sempit + tulis di-throttle >20 dtk; ambang stale monitor (45 dtk) tidak berubah |
-| GET soal saat guru tekan Start | 1231 join `quizQuestion→question→options` serentak (thundering herd) | payload per-quiz di-cache 60 dtk (`src/lib/services/quiz-payload.ts`) - 1 query DB per jendela; susunan terkunci selama quiz ONGOING sehingga cache aman |
-| Deadline serentak + guru refresh monitor | `autoSubmitExpired` loop per peserta ±5 query/peserta -> satu GET /monitor bisa menggantung bermenit | satu `updateMany` atomik + recompute skor per batch (2 query agregat + update PK chunk 50) + lock in-flight anti sweep ganda |
-| Pool koneksi | default Prisma ±11 | `connection_limit=30&pool_timeout=10000` (dev & prod compose, `.env.example`); Postgres `max_connections` 300-400 |
+Checklist lengkap: `docs/SECURITY.md`.
 
-Yang harus dilakukan operator saat hari ujian:
+## Dokumentasi Lain
 
-1. **Jangan `npm run dev`.** Itu mode development (compile per request). Untuk
-   load nyata pakai stack produksi:
-
-   ```bash
-   docker compose -f docker-compose.prod.yml up -d --build
-   docker compose -f docker-compose.prod.yml run --rm migrate   # sekali per release
-   ```
-
-2. **Set `REDIS_URL`** (sudah default di kedua compose) - limiter, nonce
-   signature, dan fan-out SSE berbagi lintas proses dan mengurangi beban Node.
-3. **Skala** hanya bila perlu: `up -d --scale api=2` (WAJIB Redis aktif; jaga
-   `connection_limit x replika < max_connections`).
-4. Pantau `GET /api/health`. Bila siswa mulai lambat, cek urutan ini:
-   `docker stats` (CPU api) → `SELECT count(*) FROM pg_stat_activity;` (pool
-   habis?) → tabel monitor (SSE bekerja? bila Wi-Fi sekolah tidak stabil,
-   fallback polling 10 dtk masih muat: 1231/10 = ±123 rps GET ringan).
-5. Heartbeat & autosave client sudah di-rate-limit longgar (30/menit) - jangan
-   diperketat saat ujian, melainkan longgarkan lewat konstanta di route.
-
-## Catatan sebelum produksi
-
-Beberapa hal sengaja disederhanakan untuk kebutuhan pengembangan dan perlu diganti sebelum dipakai di sekolah:
-
-1. **Pengiriman email reset password belum ada.** Tautan reset dicetak ke log server. Integrasikan layanan SMTP/transaksional di `src/app/api/auth/forgot-password/route.ts`.
-2. **State bersama sudah punya backend Redis (opsional).** Rate limiter (`src/lib/rate-limit.ts`), nonce anti-replay signature (`src/lib/signature.ts`), dan bus event SSE (`src/lib/services/event-bus.ts`) otomatis memakai Redis bila `REDIS_URL` diset — `docker compose up` sudah menyertakannya. Tanpa `REDIS_URL` (atau saat Redis mati) semuanya jatuh ke in-memory per proses: akurat untuk satu instance, melonggar/melewatkan event di multi-instance. Untuk API lebih dari satu replika, set `REDIS_URL` dan pastikan semua replika berbagi instance Redis yang sama.
-3. **Secret JWT di `.env.example` adalah nilai contoh.** Buat yang baru dengan `openssl rand -base64 48`.
-4. **CORS masih `*`.** Setel `CORS_ORIGIN` ke domain frontend yang sebenarnya.
-5. **Deteksi pelanggaran berjalan di sisi klien.** Data ini adalah indikator untuk pengawas, bukan bukti yang tidak terbantahkan — siswa yang paham teknis dapat menekan pelaporannya. Tanda tangan request (`SIGNATURE_ENFORCE=jwt`, default `off`) mencegah request pelanggaran/jawaban **dipalsukan atau diulang dari luar aplikasi** (replay & injection lintas klien), namun tetap tidak dapat mencegah pengguna yang sudah menembus perangkatnya sendiri mengedit data sebelum ditandatangani. Aktifkan minimal `warn` untuk mendeteksi kejanggalan. Perlakukan deteksi klien sebagai alat bantu, bukan pengganti pengawasan.
-6. **`TRUST_PROXY` default `true`.** Header `x-forwarded-for`/`x-real-ip` dipercaya sehingga pembatasan laju per-IP akurat di belakang reverse proxy. Bila API terpapar LANGSUNG ke internet (tanpa proxy yang menimpa header), setel `TRUST_PROXY=false` — tanpa itu penyerang bisa memalsukan IP untuk menghindari limiter.
-7. **`SEED_ADMIN_PASSWORD` dan kredensial bawaan.** Seed memakai password yang terdokumentasi publik di README. Ganti `SEED_ADMIN_PASSWORD` (dan jangan jalankan seed di produksi), atau langsung ubah password akun hasil seed lewat `change-password`.
+- Swagger UI: `http://localhost:3000/docs` — coba endpoint langsung dari browser
+- OpenAPI 3.0: `GET /api/docs/openapi.json` (source: `src/lib/openapi.ts`,
+  bisa diimpor ke Postman/Insomnia atau dipakai codegen klien Flutter)
+- `docs/API.md` — daftar endpoint + detail request/response per endpoint
+- `docs/SECURITY.md` — postur keamanan, hasil audit, checklist produksi
+- `docs/PERFORMANCE.md` — kapasitas, titik panas & mitigasi, runbook hari ujian
+- `docs/ERD.md` — diagram relasi dan alasan desain basis data

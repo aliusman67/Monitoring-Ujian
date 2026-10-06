@@ -291,13 +291,26 @@ Respons memberi tahu sisa toleransi dan apakah peserta didiskualifikasi:
 
 | Kategori | Jenis |
 |---|---|
-| Fokus halaman | `TAB_SWITCH`, `WINDOW_BLUR` |
+| Fokus halaman (web) | `TAB_SWITCH`, `WINDOW_BLUR` |
+| Fokus aplikasi (mobile) | `APP_BACKGROUND` (pindah app/home), `SPLIT_SCREEN`, `NOTIFICATION_SHADE`, `LOCK_SCREEN`, `INCOMING_CALL` |
 | Navigasi & fullscreen | `FULLSCREEN_EXIT`, `PAGE_RELOAD`, `PAGE_LEAVE_ATTEMPT` |
 | Input & developer tools | `COPY_ATTEMPT`, `PASTE_ATTEMPT`, `RIGHT_CLICK`, `DEVTOOLS_OPEN`, `PRINT_SCREEN` |
-| Proctoring kamera | `FACE_NOT_DETECTED`, `MULTIPLE_FACES`, `CAMERA_BLOCKED` |
-| Lainnya | `NETWORK_DISCONNECT`, `OTHER` |
+| Proctoring kamera | `FACE_NOT_DETECTED`, `MULTIPLE_FACES`, `CAMERA_BLOCKED`, `PERMISSION_REVOKED` (izin kamera dicabut saat sesi) |
+| Lainnya & integritas perangkat | `SCREENSHOT_TAKEN`, `SCREEN_RECORDING`, `USB_DEBUGGING`, `ROOT_OR_JAILBREAK`, `EMULATOR_DETECTED`, `NETWORK_DISCONNECT`, `OTHER` |
 
 Tingkat keparahan (`LOW`/`MEDIUM`/`HIGH`) terisi otomatis per jenis bila tidak dikirim klien.
+
+Jenis bertanda **mobile** dikirim oleh aplikasi siswa (Android/iOS), mis. deteksi via
+`onPause`/app-switch (`APP_BACKGROUND`), screenshot notification (iOS) / `MediaStore`
+listener (Android) (`SCREENSHOT_TAKEN`), `MediaProjection`/ReplayKit (`SCREEN_RECORDING`),
+pemeriksaan root/jailbreak, dan ciri emulator. Jenis web (`RIGHT_CLICK`, `DEVTOOLS_OPEN`,
+`PAGE_RELOAD`, `PAGE_LEAVE_ATTEMPT`) tidak dikirim dari aplikasi mobile. Contoh request mobile:
+
+```jsonc
+// POST /api/student/participants/{participantId}/violations — siswa pindah aplikasi
+{ "type": "APP_BACKGROUND", "durationMs": 8500,
+  "metadata": { "platform": "android", "model": "SM-A032F", "osVersion": "Android 13" } }
+```
 
 ## Utilitas
 

@@ -75,9 +75,12 @@ services:
       # = connection_limit x jumlah instance api, dan harus < max_connections
       # Postgres (300). pool_timeout mencegah request menggantung selamanya.
       DATABASE_URL: postgresql://${POSTGRES_USER:-exam}:${POSTGRES_PASSWORD:-exam_dev_password}@postgres:5432/${POSTGRES_DB:-exam_monitoring}?schema=public&connection_limit=${PRISMA_CONNECTION_LIMIT:-30}&pool_timeout=10000&connect_timeout=10
-      # Default aktif untuk compose; set REDIS_URL="" (kosong) di .env untuk
-      # memaksa mode in-memory satu proses.
-      REDIS_URL: ${REDIS_URL-redis://redis:6379}
+      # `:-` (bukan `-`): REDIS_URL yang KOSONG atau tidak diset di .env
+      # sama-sama jatuh ke default service redis compose - konsisten dengan
+      # docker-compose.prod.yml. (Dengan `-`, .env.example yang mengirim
+      # REDIS_URL= kosong membuat Redis diam-diam tak pernah dipakai di dev.)
+      # Paksa in-memory: hapus baris REDIS_URL pada blok `environment:` ini.
+      REDIS_URL: ${REDIS_URL:-redis://redis:6379}
       WATCHPACK_POLLING: "true"
     ports:
       # 0.0.0.0 = tersambung ke SEMUA interface (LAN/Wi-Fi sekolah bisa akses

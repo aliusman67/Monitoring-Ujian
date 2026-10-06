@@ -54,14 +54,20 @@ enum ParticipantStatus {
 }
 
 enum ViolationType {
-  // Kategori: fokus halaman
+  // Kategori: fokus halaman (web)
   TAB_SWITCH
   WINDOW_BLUR
+  // Kategori: fokus aplikasi (mobile — klien siswa Android/iOS)
+  APP_BACKGROUND // pindah aplikasi / home / app switcher
+  SPLIT_SCREEN // mode layar terbagi aktif
+  NOTIFICATION_SHADE // papan notifikasi dibuka
+  LOCK_SCREEN // layar dikunci di tengah sesi
+  INCOMING_CALL // panggilan masuk saat pengerjaan
   // Kategori: navigasi & fullscreen
   FULLSCREEN_EXIT
   PAGE_RELOAD
   PAGE_LEAVE_ATTEMPT
-  // Kategori: input & developer tools
+  // Kategori: input & developer tools (web)
   COPY_ATTEMPT
   PASTE_ATTEMPT
   RIGHT_CLICK
@@ -71,7 +77,13 @@ enum ViolationType {
   FACE_NOT_DETECTED
   MULTIPLE_FACES
   CAMERA_BLOCKED
-  // Lain-lain
+  PERMISSION_REVOKED // izin kamera dicabut saat sesi (mobile)
+  // Kategori: lain-lain & integritas perangkat (mobile)
+  SCREENSHOT_TAKEN // iOS screenshot notif / Android MediaStore listener
+  SCREEN_RECORDING // MediaProjection / ReplayKit aktif
+  USB_DEBUGGING // ADB / developer mode menyala
+  ROOT_OR_JAILBREAK
+  EMULATOR_DETECTED
   NETWORK_DISCONNECT
   OTHER
 }

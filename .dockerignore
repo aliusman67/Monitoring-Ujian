@@ -5,14 +5,26 @@ out
 dist
 .git
 .gitignore
+.dockerignore
 .env
 .env.*
 !.env.example
 *.log
 *.pem
 *.key
+# Artefak incremental TypeScript: berubah tiap build lokal dan akan
+# membatalkan cache layer `COPY . .` bila ikut terkirim ke context.
+*.tsbuildinfo
 .DS_Store
 .idea
 .vscode
-docker-compose.yml
+# Definisi compose & Dockerfile tidak dibutuhkan DI DALAM image.
+docker-compose*.yml
+compose*.yml
 Dockerfile
+# Dokumentasi dan skrip host-only (smoke-test, verify-signature) tidak dibaca
+# saat build maupun runtime kontainer; mengecualikannya membuat context lebih
+# kecil dan cache `COPY . .` tidak batal saat hanya dokumen yang berubah.
+README.md
+docs
+scripts
