@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { RichText } from '@/components/ui/RichText';
 import { useParams, useRouter } from 'next/navigation';
 import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
@@ -243,7 +244,7 @@ export default function ExamRunnerPage() {
               </span>
               <ParticipantStatusBadge status="in_progress" />
             </div>
-            <p className="whitespace-pre-wrap text-sm text-ink">{current.content}</p>
+            <RichText text={current.content} />
             {current.imageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
               <img src={current.imageUrl} alt="Lampiran soal" className="max-h-64 rounded-field object-contain" />

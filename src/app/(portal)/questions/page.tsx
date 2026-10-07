@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Badge } from '@/components/ui/Badge';
@@ -247,6 +248,7 @@ export default function QuestionsPage() {
           placeholder="Kata kunci pertanyaan"
           value={searchText}
           onChange={(event) => setSearchText(event.target.value)}
+          maxLength={LIMITS.search}
           trailing={<Icon name="search" size={18} />}
         />
         <Select

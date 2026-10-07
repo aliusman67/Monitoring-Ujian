@@ -100,7 +100,10 @@ LABEL org.opencontainers.image.title="exam-monitoring-api" \
 #   wajib : DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET
 #   signature: SIGNATURE_ENFORCE (off|warn|jwt|all) + API_SIGNATURE_SECRET (bila != off)
 #   opsional: REDIS_URL (multi-instance), CORS_ORIGIN (domain frontend),
-#             TRUST_PROXY (false bila terpapar tanpa proxy)
+#             TRUST_PROXY (false bila terpapar tanpa proxy),
+#             COOKIE_SECURE (default true di production; false HANYA untuk
+#             jaringan tertutup/audit via http://<ip> — tanpa TLS login lewat
+#             IP akan looping karena browser menolak cookie Secure)
 #   Secret JWT & signature: openssl rand -base64 48
 
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001

@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import { Button } from '@/components/ui/Button';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { EmptyState } from '@/components/ui/EmptyState';
@@ -242,6 +243,7 @@ export default function UsersPage() {
             value={searchInput}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="Nama, email, NIS, atau NIP"
+            maxLength={LIMITS.search}
             trailing={<img src="/icons/search.svg" alt="" width={18} height={18} className="shrink-0" />}
           />
         </div>

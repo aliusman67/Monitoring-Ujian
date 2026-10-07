@@ -9,6 +9,7 @@
  */
 
 import { useEffect, useState, type FormEvent } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import { Button } from '@/components/ui/Button';
 import { Input, Select } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
@@ -126,6 +127,7 @@ export function ClassFormDialog({
           value={name}
           onChange={(e) => setName(e.target.value)}
           error={fieldErrors.name ?? fieldErrors['classes.0.name']}
+          maxLength={LIMITS.className}
           placeholder="contoh: X IPA 1"
           hint={
             !editing && Number(batch) > 1

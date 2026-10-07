@@ -3,6 +3,7 @@
 /** Pratinjau soal (aksi "Lihat") dari GET /api/questions/{id}. */
 
 import { useEffect, useState } from 'react';
+import { RichText } from '@/components/ui/RichText';
 import { Badge } from '@/components/ui/Badge';
 import { Modal } from '@/components/ui/Modal';
 import { ApiRequestError, api } from '@/lib/api-client';
@@ -57,7 +58,7 @@ export function QuestionDetailModal({
             <Badge tone="neutral">{detail.group?.title ?? '—'}</Badge>
             <span className="text-muted">Bobot {detail.points} poin</span>
           </div>
-          <p className="text-sm leading-relaxed text-ink">{detail.content}</p>
+          <RichText text={detail.content} />
           {detail.imageUrl ? (
             // eslint-disable-next-line @next/next/no-img-element
             <img

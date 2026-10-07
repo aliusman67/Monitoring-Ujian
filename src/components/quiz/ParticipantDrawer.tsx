@@ -8,6 +8,7 @@
  */
 
 import { useEffect, useState } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import { Badge, ParticipantStatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
 import { Modal } from '@/components/ui/Modal';
@@ -202,6 +203,7 @@ export function ParticipantDrawer({ quizId, participant, onClose, onKicked }: Pa
           value={reason}
           onChange={(event) => setReason(event.target.value)}
           error={kickError ?? undefined}
+          maxLength={LIMITS.kickReason}
           placeholder="Contoh: terdeteksi membuka aplikasi lain berulang kali."
         />
       </Modal>

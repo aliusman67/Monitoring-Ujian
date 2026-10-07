@@ -94,6 +94,14 @@ async function apiRequest<T>(path: string, options: ApiOptions = {}): Promise<Ap
     signal: options.signal,
   });
 
+  // 204/205 = sukses TANPA body (DELETE memakai noContent()). Tanpa guard ini,
+  // response.json() gagal -> payload null -> dikira "Respons tidak valid",
+  // padahal hapusan di server berhasil (bug: "Gagal memuat soal —
+  // Respons tidak valid (HTTP 204)" setelah hapus soal).
+  if (response.status === 204 || response.status === 205) {
+    return { data: undefined as T };
+  }
+
   let payload: { success: boolean; data?: T; meta?: PageMeta; error?: ApiErrorBody } | null = null;
   try {
     payload = await response.json();

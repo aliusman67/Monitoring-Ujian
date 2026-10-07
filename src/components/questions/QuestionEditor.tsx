@@ -9,10 +9,12 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
+import { RichText } from '@/components/ui/RichText';
 import { Input, Select, Textarea } from '@/components/ui/Field';
 import { Icon } from '@/components/quiz/Icon';
 import { ApiRequestError, api } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
+import { LIMITS } from '@/lib/form-limits';
 import {
   MAX_OPTIONS,
   MIN_OPTIONS,
@@ -111,6 +113,80 @@ export function QuestionEditor({
   const [imageNotice, setImageNotice] = useState<string | null>(null);
   const [uploadingImage, setUploadingImage] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  // --- toolbar rich text untuk isi soal (lihat src/lib/richtext.ts) -------
+  const contentRef = useRef<HTMLTextAreaElement>(null);
+  const [formulaOpen, setFormulaOpen] = useState(false);
+  const [previewOn, setPreviewOn] = useState(false);
+
+  /** Bungkus seleksi (atau sisipkan placeholder) dengan pasangan marker. */
+  function wrapSelection(before: string, after: string, placeholder: string) {
+    const ta = contentRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const selected = content.slice(start, end) || placeholder;
+    setContent(content.slice(0, start) + before + selected + after + content.slice(end));
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(start + before.length, start + before.length + selected.length);
+    });
+  }
+
+  /** Sisip teks di posisi kursor (untuk simbol rumus). */
+  function insertAtCursor(text: string) {
+    const ta = contentRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    setContent(content.slice(0, start) + text + content.slice(end));
+    requestAnimationFrame(() => {
+      ta.focus();
+      const caret = start + text.length;
+      ta.setSelectionRange(caret, caret);
+    });
+  }
+
+  /** Tambah/buang prefix "- " pada setiap baris yang tersentuh seleksi. */
+  function toggleList() {
+    const ta = contentRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const blockStart = content.lastIndexOf('\n', start - 1) + 1;
+    const block = content.slice(blockStart, end);
+    const lines = block.split('\n');
+    const allListed = lines.every((line) => /^([-•])\s/.test(line) || line.trim() === '');
+    const transformed = lines
+      .map((line) => (allListed ? line.replace(/^([-•])\s/, '') : line.trim() === '' ? line : `- ${line}`))
+      .join('\n');
+    setContent(content.slice(0, blockStart) + transformed + content.slice(end));
+    requestAnimationFrame(() => {
+      ta.focus();
+      ta.setSelectionRange(blockStart, blockStart + transformed.length);
+    });
+  }
+
+  /** Sisip kerangka tautan [teks](https://) dengan https:// terseleksi. */
+  function insertLink() {
+    const ta = contentRef.current;
+    if (!ta) return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    const label = content.slice(start, end) || 'teks tautan';
+    const url = 'https://';
+    const next = `${content.slice(0, start)}[${label}](${url})${content.slice(end)}`;
+    setContent(next);
+    requestAnimationFrame(() => {
+      ta.focus();
+      const urlStart = start + label.length + 3;
+      ta.setSelectionRange(urlStart, urlStart + url.length);
+    });
+  }
+
+  const TOOLBTN =
+    'flex h-8 min-w-8 items-center justify-center rounded px-2 text-[13px] font-semibold text-ink transition-colors hover:bg-surface-soft';
+  const FORMULA_SYMBOLS = ['×', '÷', '±', '²', '³', '√', 'π', '∑', '≈', '≤', '≥', '½', '¼', '∞', 'Δ', 'θ'];
 
   useEffect(() => {
     if (mode !== 'edit' || questionId === undefined) return;
@@ -296,16 +372,82 @@ export function QuestionEditor({
       <div className="flex min-w-0 flex-col gap-5">
         <section className="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-6 shadow-panel">
           <h2 className="text-lg font-semibold text-brand">Pertanyaan</h2>
+          {/* Toolbar rich text — membungkus seleksi dengan markup yang
+              dirender oleh <RichText/> (lib/richtext.ts). B/I/U/Daftar/Rumus/
+              Tautan kini berfungsi, bukan ornamen desain lagi. */}
           <div
-            aria-hidden
-            className="flex items-center gap-5 bg-canvas px-2.5 py-2 text-sm text-ink"
+            role="toolbar"
+            aria-label="Format teks soal"
+            className="flex flex-wrap items-center gap-1 rounded-t-field border border-line bg-canvas px-2 py-1.5"
           >
-            <span className="font-semibold">B</span>
-            <span className="italic">I</span>
-            <span className="underline">U</span>
-            <span className="text-muted">│&nbsp; Daftar &nbsp;·&nbsp; Rumus &nbsp;·&nbsp; Tautan</span>
+            <button type="button" title="Tebal (**teks**)" className={TOOLBTN} onClick={() => wrapSelection('**', '**', 'tebal')}>
+              <span className="font-bold">B</span>
+            </button>
+            <button type="button" title="Miring (*teks*)" className={TOOLBTN} onClick={() => wrapSelection('*', '*', 'miring')}>
+              <span className="italic">I</span>
+            </button>
+            <button type="button" title="Garis bawah (__teks__)" className={TOOLBTN} onClick={() => wrapSelection('__', '__', 'garis bawah')}>
+              <span className="underline">U</span>
+            </button>
+            <span className="mx-1 h-5 w-px bg-line" aria-hidden />
+            <button type="button" title="Daftar (baris diawali '- ')" className={TOOLBTN} onClick={toggleList}>
+              Daftar
+            </button>
+            <div className="relative">
+              <button
+                type="button"
+                title="Sisip lambang / rumus"
+                aria-expanded={formulaOpen}
+                className={TOOLBTN}
+                onClick={() => setFormulaOpen((open) => !open)}
+              >
+                Rumus
+              </button>
+              {formulaOpen ? (
+                <div className="absolute top-full left-0 z-30 mt-1 w-56 rounded-card border border-line bg-surface p-2 shadow-panel">
+                  <div className="grid grid-cols-8 gap-1">
+                    {FORMULA_SYMBOLS.map((symbol) => (
+                      <button
+                        key={symbol}
+                        type="button"
+                        className="flex h-7 items-center justify-center rounded text-sm text-ink hover:bg-surface-soft"
+                        onClick={() => {
+                          insertAtCursor(symbol);
+                          setFormulaOpen(false);
+                        }}
+                      >
+                        {symbol}
+                      </button>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    className={cn(TOOLBTN, 'mt-1.5 w-full justify-start text-[12px] text-muted')}
+                    onClick={() => {
+                      wrapSelection('$', '$', 'E = mc^2');
+                      setFormulaOpen(false);
+                    }}
+                  >
+                    Bungkus sebagai rumus inline $…$
+                  </button>
+                </div>
+              ) : null}
+            </div>
+            <button type="button" title="Sisip tautan [teks](https://…)" className={TOOLBTN} onClick={insertLink}>
+              Tautan
+            </button>
+            <span className="mx-1 h-5 w-px bg-line" aria-hidden />
+            <button
+              type="button"
+              className={cn(TOOLBTN, previewOn && 'bg-primary-soft text-primary-strong')}
+              onClick={() => setPreviewOn((on) => !on)}
+              aria-pressed={previewOn}
+            >
+              Pratinjau
+            </button>
           </div>
           <Textarea
+            ref={contentRef}
             label={type === 'essay' ? 'Soal' : 'Pertanyaan'}
             value={content}
             onChange={(event) => setContent(event.target.value)}
@@ -315,8 +457,14 @@ export function QuestionEditor({
                 ? 'Tuliskan soal esai di sini…'
                 : 'Contoh: Akar-akar persamaan x² − 5x + 6 = 0 adalah …'
             }
-            className="min-h-[120px] text-base"
+            className="min-h-[120px] rounded-t-none text-base"
           />
+          {previewOn ? (
+            <div className="rounded-field border border-dashed border-line bg-canvas p-4">
+              <p className="mb-2 text-[11px] font-semibold tracking-wide text-muted uppercase">Pratinjau (sama seperti yang dilihat siswa)</p>
+              {content.trim() ? <RichText text={content} /> : <p className="text-sm text-muted">Tulis soal dulu untuk melihat pratinjau.</p>}
+            </div>
+          ) : null}
           <input
             ref={fileRef}
             type="file"
@@ -438,6 +586,7 @@ export function QuestionEditor({
           <Textarea
             value={explanation}
             onChange={(event) => setExplanation(event.target.value)}
+            maxLength={LIMITS.explanation}
             placeholder="Penjelasan jawaban benar (opsional, tampil di hasil siswa bila diizinkan)…"
             error={errors.explanation}
           />
@@ -487,6 +636,7 @@ export function QuestionEditor({
             label="Bobot Poin *"
             type="number"
             min={1}
+            max={LIMITS.pointsMax}
             value={String(points)}
             onChange={(event) => setPoints(Number(event.target.value))}
             error={errors.points}
