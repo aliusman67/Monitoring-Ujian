@@ -1,38 +1,46 @@
 'use client';
 
 /**
- * Hasil Quiz (Figma 5:11331): kartu statistik (rata-rata, tertinggi, terendah,
- * lulus), leaderboard peserta dengan badge kelulusan, tombol ekspor xlsx/csv
- * (GET /api/quizzes/{id}/export), dan tautan koreksi esai bila ada.
+ * Hasil Quiz (desain hasil-quiz-peringkat-peserta-next, layar 1): kartu
+ * Jadwal/Durasi/Peserta/Rata-rata, podium peringkat 1-3, tabel peringkat
+ * peserta dengan badge Total Alert, tautan "Detail Laporan" (matriks
+ * pelanggaran per jenis + ekspor xlsx/csv/pdf), dan koreksi esai bila ada.
+ * Sumber data: GET /api/quizzes/{id}/results.
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
-import { useParams, useRouter } from 'next/navigation';
-import { Badge, ParticipantStatusBadge } from '@/components/ui/Badge';
+import { useParams } from 'next/navigation';
+import { Badge, ParticipantStatusBadge, QuizStatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { DataTable, type Column } from '@/components/ui/DataTable';
 import { EmptyState } from '@/components/ui/EmptyState';
-import { Modal } from '@/components/ui/Modal';
+import { Icon } from '@/components/quiz/Icon';
 import { PageHeader } from '@/components/quiz/PageHeader';
-import { formatDateTime } from '@/components/quiz/format';
+import { durationMinutes, formatDate, formatTime } from '@/components/quiz/format';
 import type { ResultsData, ResultParticipant } from '@/components/quiz/types';
-import { ApiRequestError, api, apiDownload, saveBlob } from '@/lib/api-client';
+import { ApiRequestError, api } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
+
+const MEDALS = ['🥇', '🥈', '🥉'];
+
+/** 0 alert netral · 1-2 warning · >=3 danger (mengikuti desain). */
+function alertBadge(total: number) {
+  const tone = total <= 0 ? 'neutral' : total >= 3 ? 'danger' : 'warning';
+  return <Badge tone={tone}>{total} alert</Badge>;
+}
+
+/** Skor "96 / 100" ala podium desain; skala maksimal quiz 0-100. */
+function scoreLabel(score: number | null): string {
+  return score === null ? '—' : `${Math.round(score * 100) / 100} / 100`;
+}
 
 export default function ResultsPage() {
   const params = useParams<{ id: string }>();
-  const router = useRouter();
   const quizId = Number(params?.id);
 
   const [data, setData] = useState<ResultsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [exportOpen, setExportOpen] = useState(false);
-  const [exporting, setExporting] = useState<'xlsx' | 'csv' | null>(null);
-  const [includeViolations, setIncludeViolations] = useState(true);
-  const [includeAnswers, setIncludeAnswers] = useState(false);
-  const [exportError, setExportError] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -57,29 +65,21 @@ export default function ResultsPage() {
     return list;
   }, [data]);
 
+  const podium = useMemo(
+    () => ranked.filter((row) => row.score !== null).slice(0, 3),
+    [ranked],
+  );
+
   const essayPending = useMemo(
     () => ranked.some((p) => Number(p.essayPending ?? 0) > 0 || p.essayPending === true),
     [ranked],
   );
 
-  async function runExport(format: 'xlsx' | 'csv') {
-    setExporting(format);
-    setExportError(null);
-    try {
-      const blob = await apiDownload(`/api/quizzes/${quizId}/export`, {
-        format,
-        includeViolations: includeViolations ? 'true' : undefined,
-        includeAnswers: includeAnswers ? 'true' : undefined,
-      });
-      const title = (data?.quiz?.title ?? 'quiz').toLowerCase().replace(/[^a-z0-9]+/g, '-');
-      saveBlob(blob, `hasil-${title || quizId}.${format}`);
-      setExportOpen(false);
-    } catch (err) {
-      setExportError(err instanceof ApiRequestError ? err.body.message : 'Gagal mengekspor hasil.');
-    } finally {
-      setExporting(null);
-    }
-  }
+  const counts = useMemo(() => {
+    const selesai = ranked.filter((row) => ['submitted', 'timed_out'].includes(row.status)).length;
+    const dihentikan = ranked.filter((row) => ['kicked', 'terminated'].includes(row.status)).length;
+    return { selesai, dihentikan };
+  }, [ranked]);
 
   if (!Number.isFinite(quizId)) {
     return (
@@ -89,96 +89,29 @@ export default function ResultsPage() {
     );
   }
 
+  const quiz = data?.quiz;
   const stats = data?.stats;
-
-  const columns: Array<Column<ResultParticipant>> = [
-    {
-      key: 'rank',
-      header: '#',
-      className: 'w-12',
-      render: (row) => {
-        const rank = ranked.indexOf(row) + 1;
-        return (
-          <span
-            className={cn(
-              'font-semibold',
-              rank <= 3 ? 'text-primary-strong' : 'text-muted',
-            )}
-          >
-            {rank}
-          </span>
-        );
-      },
-    },
-    {
-      key: 'participant',
-      header: 'Peserta',
-      render: (row) => (
-        <div className="min-w-0">
-          <p className="truncate text-[13px] font-semibold text-ink">{row.user?.name ?? '—'}</p>
-          <p className="text-xs text-muted">
-            {row.className ?? '—'}
-            {row.user?.nis ? ` · NIS ${row.user.nis}` : ''}
-          </p>
-        </div>
-      ),
-    },
-    {
-      key: 'status',
-      header: 'Status',
-      render: (row) => <ParticipantStatusBadge status={row.status} />,
-    },
-    {
-      key: 'score',
-      header: 'Skor',
-      className: 'w-20',
-      render: (row) => <span className="font-semibold">{row.score ?? '—'}</span>,
-    },
-    {
-      key: 'passed',
-      header: 'Kelulusan',
-      render: (row) =>
-        row.isPassed === null || row.isPassed === undefined ? (
-          <span className="text-muted">—</span>
-        ) : (
-          <Badge tone={row.isPassed ? 'primary' : 'danger'}>{row.isPassed ? 'Lulus' : 'Tidak Lulus'}</Badge>
-        ),
-    },
-    {
-      key: 'violations',
-      header: 'Pelanggaran',
-      className: 'w-24',
-      render: (row) => <span>{row.violationCount ?? 0}</span>,
-    },
-    {
-      key: 'submitted',
-      header: 'Dikumpulkan',
-      render: (row) => (
-        <span className={row.submittedAt ? '' : 'text-muted'}>
-          {row.submittedAt ? formatDateTime(row.submittedAt) : '—'}
-        </span>
-      ),
-    },
-  ];
+  const duration = durationMinutes(quiz?.scheduledStartAt, quiz?.scheduledEndAt);
 
   return (
     <div className="flex flex-col gap-6 p-6 lg:p-8">
       <PageHeader
         title="Hasil Quiz"
-        description={data?.quiz?.title ?? 'Memuat…'}
+        description={quiz?.title ?? 'Memuat…'}
         actions={
           <>
+            {quiz ? <QuizStatusBadge status={quiz.status} /> : null}
             {essayPending ? (
               <Link href={`/quizzes/${quizId}/grading`}>
                 <Button variant="secondary">Koreksi Esai</Button>
               </Link>
             ) : null}
-            <Button variant="secondary" onClick={() => setExportOpen(true)}>
-              Ekspor
-            </Button>
-            <Button variant="secondary" onClick={() => router.push('/quizzes')}>
-              Kembali
-            </Button>
+            <Link href={`/quizzes/${quizId}/report`}>
+              <Button variant="secondary">
+                <Icon name="chart-column" size={17} />
+                Detail Laporan
+              </Button>
+            </Link>
           </>
         }
       />
@@ -199,83 +132,115 @@ export default function ResultsPage() {
         </div>
       ) : (
         <>
+          {/* Ringkasan pelaksanaan */}
           <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <StatCard label="Rata-rata" value={stats?.average ?? '—'} />
-            <StatCard label="Tertinggi" value={stats?.highest ?? '—'} />
-            <StatCard label="Terendah" value={stats?.lowest ?? '—'} />
-            <StatCard
-              label="Lulus"
-              value={`${stats?.passedCount ?? 0}/${stats?.participantCount ?? 0}`}
-            />
+            <SummaryCard label="Jadwal">
+              {quiz?.scheduledStartAt
+                ? `${formatDate(quiz.scheduledStartAt)} · ${formatTime(quiz.scheduledStartAt)}–${formatTime(quiz.scheduledEndAt)}`
+                : '—'}
+            </SummaryCard>
+            <SummaryCard label="Durasi">{duration ? `${duration} menit` : '—'}</SummaryCard>
+            <SummaryCard label="Peserta">{stats?.participantCount ?? 0} siswa</SummaryCard>
+            <SummaryCard label="Rata-rata Nilai">
+              {stats?.average === null || stats?.average === undefined
+                ? '—'
+                : String(stats.average).replace('.', ',')}
+            </SummaryCard>
           </div>
 
-          <DataTable
-            columns={columns}
-            rows={ranked}
-            rowKey={(row) => row.id}
-            empty={
-              <EmptyState
-                title="Belum ada hasil"
-                description="Hasil akan muncul setelah peserta mengumpulkan jawaban."
-              />
-            }
-          />
+          {/* Podium peringkat 1-3 */}
+          {podium.length > 0 ? (
+            <div className="grid gap-4 md:grid-cols-3">
+              {podium.map((row, index) => (
+                <div
+                  key={row.id}
+                  className={cn(
+                    'flex items-center gap-4 rounded-card border bg-surface p-5 shadow-panel',
+                    index === 0 ? 'border-primary' : 'border-line',
+                  )}
+                >
+                  <span className="text-[32px] leading-none">{MEDALS[index]}</span>
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <p className="truncate text-sm font-semibold text-ink">{row.user?.name ?? '—'}</p>
+                    <p className="text-xs text-muted">
+                      Peringkat {index + 1}
+                      {row.className ? ` · ${row.className}` : ''}
+                    </p>
+                    <p className="text-2xl font-semibold text-brand">{scoreLabel(row.score)}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : null}
+
+          {/* Tabel peringkat peserta */}
+          <div className="overflow-x-auto rounded-card border border-line bg-surface shadow-panel">
+            <table className="w-full min-w-[720px] border-collapse text-left text-[13px]">
+              <thead>
+                <tr className="bg-surface-soft text-xs font-semibold tracking-wide text-muted uppercase">
+                  <th className="px-4 py-3.5">Peringkat</th>
+                  <th className="px-4 py-3.5">Nama Siswa</th>
+                  <th className="px-4 py-3.5">Kelas</th>
+                  <th className="px-4 py-3.5">Skor</th>
+                  <th className="px-4 py-3.5">Total Alert</th>
+                  <th className="px-4 py-3.5">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {ranked.map((row: ResultParticipant, index) => (
+                  <tr key={row.id} className="border-t border-line">
+                    <td className="px-4 py-3 align-middle text-muted">{index + 1}</td>
+                    <td className="px-4 py-3 align-middle">
+                      <p className="max-w-[260px] truncate text-sm font-semibold text-ink">
+                        {row.user?.name ?? '—'}
+                      </p>
+                    </td>
+                    <td className="px-4 py-3 align-middle">{row.className ?? '—'}</td>
+                    <td className="px-4 py-3 align-middle">
+                      <span className="text-lg font-semibold text-brand">
+                        {row.score === null ? '—' : Math.round(row.score * 100) / 100}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3 align-middle">{alertBadge(row.violationCount ?? 0)}</td>
+                    <td className="px-4 py-3 align-middle">
+                      <ParticipantStatusBadge status={row.status} />
+                    </td>
+                  </tr>
+                ))}
+                {ranked.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted">
+                      Belum ada hasil — peserta belum mengumpulkan jawaban.
+                    </td>
+                  </tr>
+                ) : null}
+              </tbody>
+            </table>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line p-4 text-xs text-muted">
+              <span>
+                Peringkat 1–{ranked.length} dari {ranked.length} peserta
+              </span>
+              <Link href={`/quizzes/${quizId}/report`} className="font-semibold text-primary hover:underline">
+                Lihat semua →
+              </Link>
+            </div>
+          </div>
+
+          <p className="text-xs text-muted">
+            {counts.selesai} peserta selesai · {counts.dihentikan} dihentikan · Skor dihitung dari
+            jawaban yang tersimpan.
+          </p>
         </>
       )}
-
-      <Modal
-        open={exportOpen}
-        onClose={() => setExportOpen(false)}
-        title="Ekspor Hasil"
-        description="Unduh hasil quiz sebagai berkas Excel atau CSV."
-        size="sm"
-        footer={
-          <>
-            <Button variant="secondary" onClick={() => setExportOpen(false)}>
-              Tutup
-            </Button>
-            <Button onClick={() => void runExport('xlsx')} loading={exporting === 'xlsx'}>
-              Unduh .xlsx
-            </Button>
-            <Button variant="secondary" onClick={() => void runExport('csv')} loading={exporting === 'csv'}>
-              Unduh .csv
-            </Button>
-          </>
-        }
-      >
-        <div className="flex flex-col gap-3 text-[13px]">
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={includeViolations}
-              onChange={(event) => setIncludeViolations(event.target.checked)}
-              className="size-4 accent-primary"
-            />
-            Sertakan data pelanggaran
-          </label>
-          <label className="flex items-center gap-2">
-            <input
-              type="checkbox"
-              checked={includeAnswers}
-              onChange={(event) => setIncludeAnswers(event.target.checked)}
-              className="size-4 accent-primary"
-            />
-            Sertakan jawaban peserta
-          </label>
-          {exportError ? (
-            <p className="rounded-field bg-danger-soft px-3 py-2 text-[13px] text-danger">{exportError}</p>
-          ) : null}
-        </div>
-      </Modal>
     </div>
   );
 }
 
-function StatCard({ label, value }: { label: string; value: string | number }) {
+function SummaryCard({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <div className="rounded-card border border-line bg-surface p-5 shadow-panel">
-      <p className="text-2xl font-semibold text-brand">{value}</p>
-      <p className="mt-1 text-[13px] text-muted">{label}</p>
+      <p className="text-xs text-muted">{label}</p>
+      <p className="mt-1.5 text-lg font-semibold text-brand">{children}</p>
     </div>
   );
 }

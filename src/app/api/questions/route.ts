@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { buildPageMeta, created, handle, paginated, parseBody, parseQuery } from '@/lib/http';
+import { buildPageMeta, created, handle, ok, parseBody, parseQuery } from '@/lib/http';
 import { requireStaff } from '@/lib/auth';
 import { createQuestionSchema, listQuestionsSchema } from '@/lib/validators/question';
 import { writeAudit } from '@/lib/audit';
@@ -22,7 +22,10 @@ export const GET = handle(async (request: Request) => {
     ...(query.search ? { content: { contains: query.search, mode: 'insensitive' } } : {}),
   };
 
-  const [total, questions] = await prisma.$transaction([
+  // Status soal diturunkan dari status kelompoknya (active vs non-active);
+  // dihitung dengan filter yang sama agar footer "N soal · X aktif · Y draft"
+  // konsisten dengan daftar yang tampil (desain manajemen-soal-next).
+  const [total, questions, activeCount] = await prisma.$transaction([
     prisma.question.count({ where }),
     prisma.question.findMany({
       where,
@@ -39,16 +42,21 @@ export const GET = handle(async (request: Request) => {
       skip: (query.page - 1) * query.perPage,
       take: query.perPage,
     }),
+    prisma.question.count({ where: { ...where, group: { status: 'active' } } }),
   ]);
 
-  return paginated(
+  return ok(
     questions.map(({ _count, group, ...rest }) => ({
       ...rest,
       points: Number(rest.points),
       group,
       optionCount: _count.options,
     })),
-    buildPageMeta(query.page, query.perPage, total),
+    {
+      ...buildPageMeta(query.page, query.perPage, total),
+      activeCount,
+      draftCount: total - activeCount,
+    },
   );
 });
 

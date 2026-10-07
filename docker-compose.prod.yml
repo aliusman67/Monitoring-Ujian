@@ -1,9 +1,13 @@
 # =============================================================================
 # Stack PRODUKSI mandiri - siap untuk ujian berskala besar (1000+ siswa).
 #
-#   cp .env.example .env   # isi secret ASLI, bukan placeholder
-#   docker compose -f docker-compose.prod.yml up -d --build
-#   docker compose -f docker-compose.prod.yml run --rm migrate   # sekali saat deploy
+# Env dipisah dari development: stack ini HANYA membaca `.env.production`.
+# `--env-file` wajib agar interpolasi compose (POSTGRES_*, APP_PORT, dsb.)
+# juga mengambil nilai produksi, bukan `.env` development.
+#
+#   cp .env.production.example .env.production   # isi secret ASLI, bukan placeholder
+#   docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
+#   docker compose --env-file .env.production -f docker-compose.prod.yml run --rm migrate
 #
 # File ini TIDAK menimpa docker-compose.yml (itu stack development dengan hot
 # reload). Dijalankan sendiri, jangan digabung lewat -f ganda, karena docker
@@ -80,7 +84,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: builder
-    env_file: [.env]
+    env_file: [.env.production]
     working_dir: /app
     command: sh -c "npx prisma migrate deploy && npx prisma db seed"
     environment:
@@ -97,9 +101,12 @@ services:
       target: production
     image: exam-monitoring-api:prod
     restart: unless-stopped
-    env_file: [.env]
+    env_file: [.env.production]
     environment:
       NODE_ENV: production
+      # Lapis kedua perlindungan: walau .env.production salah mengisi
+      # DEBUG_MODE=true, kode (src/lib/env.ts) tetap mematikannya.
+      DEBUG_MODE: "false"
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-exam_monitoring}?schema=public&connection_limit=${PRISMA_CONNECTION_LIMIT:-30}&pool_timeout=10000&connect_timeout=10
       REDIS_URL: ${REDIS_URL:-redis://redis:6379}
     ports:

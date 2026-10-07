@@ -38,7 +38,7 @@ export default function ForgotPasswordPage() {
         <div className="flex flex-col gap-2">
           <h1 className="text-xl font-semibold text-brand">Lupa password</h1>
           <p className="text-sm text-muted">
-            Masukkan username atau email akun Anda. Tautan reset akan dibuat bila akun ditemukan.
+            Masukkan username atau NIP akun Anda. Tautan reset akan dibuat bila akun ditemukan.
           </p>
         </div>
         {sent ? (
@@ -54,7 +54,7 @@ export default function ForgotPasswordPage() {
         ) : (
           <form onSubmit={submit} className="flex flex-col gap-[18px]" noValidate>
             <Input
-              label="Username atau Email"
+              label="Username atau NIP"
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
               required

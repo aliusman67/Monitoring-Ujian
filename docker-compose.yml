@@ -1,3 +1,9 @@
+# =============================================================================
+# Stack DEVELOPMENT (hot reload). Env dibaca dari `.env` (lihat .env.example).
+# Stack produksi memakai file TERPISAH `.env.production` lewat
+# docker-compose.prod.yml - jangan pakai silang kedua file.
+# =============================================================================
+
 services:
   postgres:
     image: postgres:16-alpine

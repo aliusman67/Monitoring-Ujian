@@ -4,7 +4,7 @@ import {
   buildPageMeta,
   created,
   handle,
-  paginated,
+  ok,
   parseBody,
   parseQuery,
 } from '@/lib/http';
@@ -30,7 +30,13 @@ export const GET = handle(async (request: Request) => {
     ...(query.search ? { title: { contains: query.search, mode: 'insensitive' } } : {}),
   };
 
-  const [total, quizzes] = await prisma.$transaction([
+  // Cakupan milik (guru hanya miliknya) TANPA filter status/search - dipakai
+  // untuk baris ringkasan "1 berlangsung · 5 terjadwal · 2 draft · N selesai"
+  // di halaman daftar quiz (desain manajemen-quiz-next).
+  const ownerWhere: Prisma.QuizWhereInput =
+    auth.user.role === RoleName.TEACHER ? { createdBy: auth.user.id } : {};
+
+  const [total, quizzes, statusGroups] = await prisma.$transaction([
     prisma.quiz.count({ where }),
     prisma.quiz.findMany({
       where,
@@ -50,11 +56,22 @@ export const GET = handle(async (request: Request) => {
       skip: (query.page - 1) * query.perPage,
       take: query.perPage,
     }),
+    prisma.quiz.groupBy({
+      by: ['status'],
+      where: ownerWhere,
+      _count: { _all: true },
+      orderBy: { status: 'asc' },
+    }),
   ]);
 
-  return paginated(
+  const statusCounts: Record<string, number> = {};
+  for (const group of statusGroups) {
+    statusCounts[group.status] = typeof group._count === 'object' ? (group._count?._all ?? 0) : 0;
+  }
+
+  return ok(
     quizzes.map(({ _count, ...rest }) => ({ ...rest, participantCount: _count.participants })),
-    buildPageMeta(query.page, query.perPage, total),
+    { ...buildPageMeta(query.page, query.perPage, total), statusCounts },
   );
 });
 

@@ -70,7 +70,7 @@ Akses:
 | Layanan | URL |
 |---|---|
 | API | `http://localhost:3000/api/...` (juga dari LAN: `http://<ip-mesin>:3000`) |
-| Swagger UI | `http://localhost:3000/docs` |
+| Swagger UI | `http://localhost:3000/docs` (khusus admin — login `admin` dulu) |
 | Health | `http://localhost:3000/api/health` |
 | Adminer (opsional) | `docker compose --profile tools up -d adminer` → `http://localhost:8080` |
 | Prisma Studio | `docker compose exec api npx prisma studio --port 5555` |
@@ -119,17 +119,22 @@ event bus berjalan in-memory (cukup untuk satu proses).
 
 ### C. Produksi
 
+Environment produksi **terpisah** dari development: stack ini hanya membaca
+`.env.production` (bukan `.env`). Mode debug otomatis mati — dan tetap mati
+walau `DEBUG_MODE=true` tersesat ke file produksi (dipaksa di kode).
+
 ```bash
-# 1. Isi .env dengan secret ASLI (bukan placeholder)
-cp .env.example .env
+# 1. Buat .env.production lalu isi secret ASLI (bukan placeholder)
+cp .env.production.example .env.production
 openssl rand -base64 48   # jalankan 2x untuk JWT_ACCESS_SECRET & JWT_REFRESH_SECRET
-#    wajib juga: POSTGRES_USER, POSTGRES_PASSWORD
+#    wajib juga: POSTGRES_USER, POSTGRES_PASSWORD, APP_URL/CORS_ORIGIN asli
 
 # 2. Build & jalankan stack produksi (Next standalone, non-root, healthcheck)
-docker compose -f docker-compose.prod.yml up -d --build
+#    `--env-file` wajib: interpolasi compose ikut membaca .env.production
+docker compose --env-file .env.production -f docker-compose.prod.yml up -d --build
 
 # 3. Terapkan migrasi + seed SEKALI per release
-docker compose -f docker-compose.prod.yml run --rm migrate
+docker compose --env-file .env.production -f docker-compose.prod.yml run --rm migrate
 ```
 
 Aturan stack produksi:
@@ -141,7 +146,7 @@ Aturan stack produksi:
   ports/volumes dan merusak definisi produksi).
 - Postgres & Redis TIDAK dipublish ke host; hanya terjangkau dari network
   internal compose.
-- Scale-out: `docker compose -f docker-compose.prod.yml up -d --scale api=2`
+- Scale-out: `docker compose --env-file .env.production -f docker-compose.prod.yml up -d --scale api=2`
   — WAJIB `REDIS_URL` aktif, dan jaga
   `PRISMA_CONNECTION_LIMIT × jumlah replika < max_connections` Postgres (400).
 
@@ -149,7 +154,9 @@ Aturan stack produksi:
 
 ## Environment Variable
 
-Lengkap & berkomentar di [`.env.example`](.env.example). Yang paling penting:
+Pemisahan file: development memakai `.env` (contoh: [`.env.example`](.env.example)),
+produksi memakai `.env.production` (contoh: [`.env.production.example`](.env.production.example)) —
+keduanya berkomentar lengkap. Yang paling penting:
 
 | Variabel | Default dev | Keterangan |
 |---|---|---|
@@ -161,6 +168,7 @@ Lengkap & berkomentar di [`.env.example`](.env.example). Yang paling penting:
 | `API_SIGNATURE_SECRET` | kosong | Wajib diisi bila `SIGNATURE_ENFORCE != off` |
 | `CORS_ORIGIN` | `*` | Set domain frontend asli di produksi |
 | `TRUST_PROXY` | `true` | Set `false` bila API terpapar langsung tanpa reverse proxy |
+| `DEBUG_MODE` | dev `true` / prod `false` | Logging Prisma longgar & tautan reset dicetak ke log. Di `NODE_ENV=production` SELALU dipaksa mati oleh kode |
 | `APP_PORT`, `POSTGRES_PORT`, `POSTGRES_USER/PASSWORD/DB` | 3000/5432 | Port & kredensial container |
 | `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS`, `SESSION_TTL_HOURS` | 30/30/12 | Umur token & session |
 
@@ -185,14 +193,15 @@ ter-commit dan bisa diterapkan di produksi.
 
 ## Akun Hasil Seed (development)
 
-Login menerima **identifier** = username ATAU email. Username default: admin =
-`admin`, guru = NIP, siswa = NIS.
+Login menerima **identifier** = username ATAU **NIP guru** (kolom `guru.nip`).
+Login via email BELUM didukung. Username default: admin = `admin`, guru = NIP,
+siswa = NIS — jadi guru dan siswa pada praktiknya login memakai NIP/NIS-nya.
 
-| Role | Identifier (username) | Email alternatif | Password |
-|---|---|---|---|
-| Admin | `admin` | `admin@smpn5.sch.id` | `Admin#12345` |
-| Guru | `198503152010011002` (NIP) | `budi.guru@smpn5.sch.id` | `Guru#12345` |
-| Siswa | `20251000` (NIS) | `siswa20251000@smpn5.sch.id` | `Siswa#12345` |
+| Role | Identifier (username) | Password |
+|---|---|---|
+| Admin | `admin` | `Admin#12345` |
+| Guru | `198503152010011002` (NIP) | `Guru#12345` |
+| Siswa | `20251000` (NIS) | `Siswa#12345` |
 
 Ganti kredensial ini sebelum dipakai di lingkungan nyata; **jangan jalankan
 seed di produksi**.
@@ -334,7 +343,9 @@ Checklist lengkap: `docs/SECURITY.md`.
 ## Dokumentasi Lain
 
 - Swagger UI: `http://localhost:3000/docs` — coba endpoint langsung dari browser
+  (**khusus admin**; anonim diarahkan ke `/login`, role lain dialihkan)
 - OpenAPI 3.0: `GET /api/docs/openapi.json` (source: `src/lib/openapi.ts`,
+  **khusus admin** — bawa cookie session admin atau Bearer token admin;
   bisa diimpor ke Postman/Insomnia atau dipakai codegen klien Flutter)
 - `docs/API.md` — daftar endpoint + detail request/response per endpoint
 - `docs/SECURITY.md` — postur keamanan, hasil audit, checklist produksi

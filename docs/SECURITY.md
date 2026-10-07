@@ -62,6 +62,12 @@ body > `SIGNATURE_MAX_BODY_BYTES`. Perbandingan HMAC memakai `timingSafeEqual`.
   `docs/API.md`. `TRUST_PROXY=false` bila API terpapar langsung (anti-spoof XFF).
 - `/api/health` publik tetapi hanya status; detail error Prisma tidak pernah
   sampai ke klien (handler memetakan kodeknown → pesan generik; stack hanya di log).
+- Dokumentasi API TIDAK publik: halaman `/docs` (guard server component) dan
+  `GET /api/docs/openapi.json` (`requireAdmin`) hanya untuk role admin —
+  permukaan endpoint/skema tidak lagi gratis untuk penyerang anonim.
+- Mode debug (`DEBUG_MODE`) menyalakan logging Prisma longgar & pencetakan
+  tautan reset ke log; di `NODE_ENV=production` dipaksa mati oleh `src/lib/env.ts`
+  apa pun isi env (image produksi juga menyetel `DEBUG_MODE=false`).
 
 ### Audit trail
 `audit_logs` mencatat aksi sensitif (login/gagal login, logout, reset, buat/ubah/
@@ -118,6 +124,9 @@ pekerjaan tersendiri).
 ## 4. Checklist produksi (ringkas)
 
 ```
+[ ] Pakai .env.production (bukan .env dev) + `--env-file .env.production` saat menjalankan compose prod
+[ ] DEBUG_MODE=false — kode tetap memaksa mati di NODE_ENV=production, tapi jangan diandalkan
+[ ] /docs & /api/docs/openapi.json khusus admin (sudah di-enforce kode — verifikasi akun uji)
 [ ] Ganti JWT_ACCESS_SECRET / JWT_REFRESH_SECRET / API_SIGNATURE_SECRET (openssl rand -base64 48)
 [ ] Ganti password seed; jangan jalankan seed di produksi
 [ ] CORS_ORIGIN = domain frontend sebenarnya (jangan *)

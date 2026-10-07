@@ -1,9 +1,10 @@
 'use client';
 
 /**
- * Riwayat Quiz (Figma 5:11769): daftar quiz selesai (status=completed pada
- * GET /api/quizzes) + tautan hasil dan ekspor xlsx/csv per quiz
- * (GET /api/quizzes/{id}/export).
+ * Riwayat Quiz (Figma 5:11769 + hasil-quiz-peringkat-peserta-next): daftar
+ * quiz selesai (status=completed pada GET /api/quizzes) + tautan hasil,
+ * laporan aktivitas ("Detail Riwayat Quiz", /quizzes/{id}/report), dan ekspor
+ * xlsx/csv per quiz (GET /api/quizzes/{id}/export).
  */
 
 import { useCallback, useEffect, useState } from 'react';
@@ -124,6 +125,14 @@ export default function RiwayatPage() {
             onClick={() => router.push(`/quizzes/${row.id}/results`)}
           >
             Lihat Hasil
+          </button>
+          <span className="text-muted">·</span>
+          <button
+            type="button"
+            className="hover:underline"
+            onClick={() => router.push(`/quizzes/${row.id}/report`)}
+          >
+            Laporan
           </button>
           <span className="text-muted">·</span>
           <button

@@ -75,14 +75,18 @@ export function Sidebar({ role }: { role: string }) {
 
       <div className="min-h-0 w-full flex-1" />
 
-      <div className="flex w-full flex-col gap-2 overflow-clip rounded-card bg-canvas p-4">
-        <img src="/icons/headset.svg" alt="" width={20} height={20} className="shrink-0" />
-        <p className="text-sm leading-[1.45] font-semibold whitespace-nowrap text-brand">Butuh bantuan?</p>
-        <p className="text-xs leading-[1.45] text-muted">Panduan penggunaan Quizkan untuk sekolah Anda.</p>
-        <a href="/docs" className="text-xs leading-[1.45] font-semibold whitespace-nowrap text-primary hover:underline">
-          Buka pusat bantuan →
-        </a>
-      </div>
+      {/* Pusat bantuan (Swagger UI) kini khusus admin - link disembunyikan
+          dari role lain agar tidak mengajak ke halaman yang akan menolak. */}
+      {role === 'admin' ? (
+        <div className="flex w-full flex-col gap-2 overflow-clip rounded-card bg-canvas p-4">
+          <img src="/icons/headset.svg" alt="" width={20} height={20} className="shrink-0" />
+          <p className="text-sm leading-[1.45] font-semibold whitespace-nowrap text-brand">Butuh bantuan?</p>
+          <p className="text-xs leading-[1.45] text-muted">Panduan penggunaan Quizkan untuk sekolah Anda.</p>
+          <a href="/docs" className="text-xs leading-[1.45] font-semibold whitespace-nowrap text-primary hover:underline">
+            Buka pusat bantuan →
+          </a>
+        </div>
+      ) : null}
 
       <p className="text-xs leading-[1.45] whitespace-nowrap text-muted">© 2026 Quizkan</p>
     </aside>

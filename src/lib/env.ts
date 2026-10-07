@@ -17,6 +17,9 @@ function int(name: string, fallback: number, min = 1): number {
   return Number.isFinite(parsed) && parsed >= min ? parsed : fallback;
 }
 
+/** Cegah peringatan "DEBUG_MODE diabaikan" dicetak berkali-kali. */
+let productionDebugWarned = false;
+
 export type SignatureEnforceMode = 'off' | 'warn' | 'jwt' | 'all';
 
 const SIGNATURE_MODES: SignatureEnforceMode[] = ['off', 'warn', 'jwt', 'all'];
@@ -48,6 +51,25 @@ export const env = {
   },
   get isProduction() {
     return process.env.NODE_ENV === 'production';
+  },
+  /**
+   * Mode debug (logging Prisma longgar, tautan reset dicetak ke log, dsb.).
+   * Diatur lewat `DEBUG_MODE=true|false`; default ikut lingkungan (nyala di
+   * development, mati di production).
+   *
+   * KEYWORD: di NODE_ENV=production debug SELALU mati - `DEBUG_MODE=true`
+   * diabaikan (dengan peringatan sekali) supaya stack produksi tidak pernah
+   * membocorkan token/SQL ke log walau env salah diisi.
+   */
+  get debug(): boolean {
+    if (this.isProduction) {
+      if (process.env.DEBUG_MODE === 'true' && !productionDebugWarned) {
+        productionDebugWarned = true;
+        console.warn('[env] DEBUG_MODE=true diabaikan karena NODE_ENV=production - debug dipaksa mati');
+      }
+      return false;
+    }
+    return process.env.DEBUG_MODE !== 'false';
   },
   /**
    * URL Redis, mis. `redis://redis:6379` (compose) atau

@@ -11,7 +11,9 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/auth/login - jalur session (aplikasi web).
  *
- * Menerima `identifier` berupa username ATAU email. Menyetel cookie httpOnly
+ * Menerima `identifier` berupa username ATAU NIP guru (kolom `guru.nip`).
+ * Login lewat email belum dibutuhkan, jadi email tidak dipakai sebagai
+ * identitas. Menyetel cookie httpOnly
  * `exam_session` dan mengembalikan `csrfToken` yang harus dikirim balik lewat
  * header `x-csrf-token` pada setiap request yang mengubah data. Klien mobile
  * memakai POST /api/auth/token.
@@ -28,7 +30,8 @@ export const POST = handle(async (request: Request) => {
   await rateLimit(`login:id:${identifierKey}`, 8, 300);
 
   const user = await prisma.user.findFirst({
-    where: { OR: [{ username: identifier }, { email: identifierKey }] },
+    // Username untuk semua role; NIP khusus guru (profil berelasi 1-1).
+    where: { OR: [{ username: identifier }, { guru: { nip: identifier } }] },
     select: {
       id: true,
       username: true,
@@ -45,7 +48,7 @@ export const POST = handle(async (request: Request) => {
   // Pesan error disamakan agar tidak membocorkan akun mana yang terdaftar,
   // dan bcrypt TETAP dijalankan walau identifier tidak dikenal (hash dummy di
   // crypto.ts) supaya durasi response tidak menjadi side-channel enumerasi.
-  const invalid = ApiError.unauthorized('Username/email atau password salah');
+  const invalid = ApiError.unauthorized('Username/NIP atau password salah');
   const passwordValid = await verifyPassword(body.password, user?.passwordHash);
   if (!user || !passwordValid) {
     if (user) {

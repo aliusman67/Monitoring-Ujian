@@ -1,9 +1,10 @@
 # Daftar endpoint
 
 > **Mau langsung coba endpoint?** Jalankan server lalu buka **`/docs`**
-> (Swagger UI interaktif, baca dari `GET /api/docs/openapi.json`). Dokumen ini
-> adalah referensi naratif pelengkapnya; spec field-level untuk Swagger ada di
-> `src/lib/openapi.ts` — perbarui keduanya saat mengubah endpoint.
+> (Swagger UI interaktif, baca dari `GET /api/docs/openapi.json`). **Khusus
+> admin** — halaman dan JSON-nya menolak sesi anonim (401) dan role lain (403).
+> Dokumen ini adalah referensi naratif pelengkapnya; spec field-level untuk
+> Swagger ada di `src/lib/openapi.ts` — perbarui keduanya saat mengubah endpoint.
 > Kontrak ringkas untuk frontend web: `docs/WEB_CONTRACT.md`.
 
 Base URL pengembangan: `http://localhost:3000`
@@ -103,11 +104,12 @@ Bantu klien memakai `src/lib/signature-client.ts` (`signedFetch` / `buildSignatu
 | POST | `/api/auth/logout` | SEMUA | Keluar. Body opsional `{ refreshToken, allDevices }`. |
 | GET | `/api/auth/me` | SEMUA | Profil pengguna aktif. |
 | POST | `/api/auth/forgot-password` | PUBLIK | Minta tautan reset. Selalu membalas sukses. |
-| POST | `/api/auth/reset-password` | PUBLIK | Setel password baru dengan token dari email. |
+| POST | `/api/auth/reset-password` | PUBLIK | Setel password baru dengan token dari tautan reset. |
 | POST | `/api/auth/change-password` | SEMUA | Ganti password sendiri. |
 
-Login menerima **`identifier`** — username ATAU email (kolom email kini
-opsional; username siswa = NIS, guru/admin = NIP bila tidak diisi saat create).
+Login menerima **`identifier`** — username ATAU **NIP guru** (dicocokkan dari
+kolom `guru.nip`; username siswa = NIS). Login via email belum dibutuhkan,
+jadi email tidak diterima sebagai identifier.
 
 ```jsonc
 // POST /api/auth/login
@@ -306,7 +308,8 @@ masih `invited/joined/in_progress` belum boleh dinilai (`422`). Skor peserta
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
 | GET | `/api/quizzes/{id}/results` | GURU/ADMIN | Info quiz, `stats` (average/highest/lowest/passedCount), daftar peserta terurut skor desc. |
-| GET | `/api/quizzes/{id}/export` | GURU/ADMIN | Unduh hasil. Query: `format` (`xlsx`/`csv`), `includeViolations`, `includeAnswers`. |
+| GET | `/api/quizzes/{id}/report` | GURU/ADMIN | Laporan aktivitas ujian: matriks pelanggaran per peserta per jenis + ringkasan alert/diblokir. |
+| GET | `/api/quizzes/{id}/export` | GURU/ADMIN | Unduh hasil. Query: `format` (`xlsx`/`csv`/`pdf`), `includeViolations`, `includeAnswers`. |
 
 Riwayat quiz memakai `GET /api/quizzes?status=completed`. Baris monitor
 membawa agregat pelanggaran dua bentuk: `violationTotals` (per jenis:
@@ -319,7 +322,9 @@ kategori → jenis, siap dipakai komponen collapsible):
 ```
 
 Export `xlsx` menghasilkan sheet Ringkasan, Hasil, Pelanggaran, dan opsional
-Jawaban. Export `csv` hanya memuat sheet Hasil.
+Jawaban. Export `csv` hanya memuat sheet Hasil. Export `pdf` merender tiap
+sheet sebagai tabel (generator PDF minimal tanpa dependensi,
+`src/lib/services/pdf.ts`).
 
 ## Sisi siswa (web dan mobile)
 
@@ -412,7 +417,7 @@ ada lagi field `severity` tingkat event — baris violation hanya mencatat `acti
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
 | GET | `/api/health` | PUBLIK | Status API, konektivitas database, backend cache. |
-| GET | `/api/docs/openapi.json` | PUBLIK | Dokumen OpenAPI 3.0 (sumber: `src/lib/openapi.ts`). |
+| GET | `/api/docs/openapi.json` | ADMIN | Dokumen OpenAPI 3.0 (sumber: `src/lib/openapi.ts`). Anonim 401, role lain 403. |
 
 ## Pembatasan laju
 
@@ -565,7 +570,7 @@ Tanpa parameter. Respons 200:
 ### POST /api/auth/login — PUBLIK (jalur cookie web)
 ```jsonc
 // request
-{ "identifier": "admin", "password": "Admin#12345" }   // username ATAU email
+{ "identifier": "admin", "password": "Admin#12345" }   // username ATAU NIP
 ```
 200 + menyetel cookie `exam_session` (httpOnly, SameSite=Lax, Secure di produksi)
 dan `exam_csrf`:
@@ -578,7 +583,7 @@ dan `exam_csrf`:
   "expiresAt": "2026-10-06T16:00:00.000Z"
 } }
 ```
-Gagal: `401 UNAUTHORIZED` ("Username/email atau password salah" — sama untuk
+Gagal: `401 UNAUTHORIZED` ("Username/NIP atau password salah" — sama untuk
 identifier tak terdaftar maupun password salah, durasi pun disamakan lewat hash
 dummy), `403` akun `inactive`, `429`.
 
@@ -1035,13 +1040,33 @@ atomik; boleh menilai ulang kapan pun selama peserta tidak
 `invited/joined/in_progress` (`422`); MC ditolak (`422`); `answerId` harus
 milik quiz (`404`).
 
+### GET /api/quizzes/{id}/report — pemilik/admin
+Laporan "Detail Riwayat Quiz": matriks pelanggaran per peserta per jenis
+(hanya jenis yang benar-benar terjadi pada quiz ini, diurut katalog),
+ringkasan alert (`action=warning`) vs aktivitas diblokir (`action=terminated`).
+```jsonc
+{ "quiz": { "id": 12, "title": "…", "status": "completed",
+            "scheduledStartAt": "…", "scheduledEndAt": "…", "endedAt": "…",
+            "teacherName": "Siti Rahmawati", "classNames": ["XI IPA 1"] },
+  "columns": [ { "code": "TAB_SWITCH", "label": "Pindah tab",
+                 "category": "FOCUS", "count": 1 } ],
+  "rows": [ { "participantId": 501, "name": "Aditya Pratama", "nis": "20251001",
+              "className": "XI IPA 1", "status": "submitted", "score": 88,
+              "total": 1, "counts": { "TAB_SWITCH": 1 } } ],
+  "summary": { "alerts": 4, "blocked": 3, "total": 7,
+               "participantsWithAlerts": 2, "stoppedParticipants": 1,
+               "completedParticipants": 31 } }
+```
+
 ### GET /api/quizzes/{id}/export — pemilik/admin
-Query: `format` (`xlsx` default | `csv`), `includeViolations` (`true` default),
+Query: `format` (`xlsx` default | `csv` | `pdf`), `includeViolations` (`true` default),
 `includeAnswers` (`false` default) — ketiganya string `"true"/"false"`.
 Respons biner (`Content-Disposition: attachment`, nama berkas disanitasi).
 XLSX: sheet Ringkasan, Hasil, Pelanggaran, Jawaban (opsional); status memakai
 label Indonesia (`Mengerjakan`, `Dihentikan`, …). CSV: sheet Hasil saja; sel
-teks yang diawali `= + - @` diberi prefix `'` (anti formula injection). Audit
+teks yang diawali `= + - @` diberi prefix `'` (anti formula injection).
+PDF: tabel per sheet (Ringkasan + Pelanggaran/Jawaban bila diminta) via
+generator minimal `src/lib/services/pdf.ts` — tanpa dependensi tambahan. Audit
 `quiz.export` dicatat.
 
 ## Sisi siswa
