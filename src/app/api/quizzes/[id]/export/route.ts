@@ -2,13 +2,14 @@ import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, parseQuery } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
+import { pdfResponse, type PdfSection } from '@/lib/services/pdf';
 import { sheetResponse, type ExportFormat } from '@/lib/services/spreadsheet';
 import { loadViolationTypes } from '@/lib/violations';
 
 export const dynamic = 'force-dynamic';
 
 const exportQuerySchema = z.object({
-  format: z.enum(['xlsx', 'csv']).default('xlsx'),
+  format: z.enum(['xlsx', 'csv', 'pdf']).default('xlsx'),
   includeViolations: z.enum(['true', 'false']).default('true'),
   includeAnswers: z.enum(['true', 'false']).default('false'),
 });
@@ -24,7 +25,7 @@ const STATUS_LABEL: Record<string, string> = {
   absent: 'Tidak hadir',
 };
 
-/** GET /api/quizzes/{id}/export - unduh rekap hasil (xlsx/csv). */
+/** GET /api/quizzes/{id}/export - unduh rekap hasil (xlsx/csv/pdf). */
 export const GET = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(request);
   const { id } = await context.params;
@@ -130,6 +131,25 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
         Poin: answer.pointsAwarded === null ? '' : Number(answer.pointsAwarded),
       })),
     });
+  }
+
+  if (query.format === 'pdf') {
+    // PDF memakai generator minimal tanpa dependensi (src/lib/services/pdf.ts):
+    // satu section per sheet, header kolom diambil dari kunci baris pertama.
+    const sections: PdfSection[] = sheets.map((sheet) => {
+      const columns = Object.keys(sheet.rows[0] ?? {});
+      return {
+        heading: sheet.name,
+        columns,
+        rows: sheet.rows.map((row) => columns.map((column) => String(row[column] ?? ''))),
+      };
+    });
+    return pdfResponse(
+      `Hasil Quiz - ${quiz.title}`,
+      `Diekspor ${new Date().toLocaleString('id-ID')} - termasuk skor, status, alasan penghentian, dan waktu aktivitas.`,
+      sections,
+      `hasil-${quiz.title}`,
+    );
   }
 
   return sheetResponse(sheets, `hasil-${quiz.title}`, query.format as ExportFormat);

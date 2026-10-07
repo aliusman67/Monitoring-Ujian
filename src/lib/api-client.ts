@@ -12,6 +12,12 @@ export interface PageMeta {
   perPage: number;
   total: number;
   totalPages: number;
+  /** GET /api/quizzes: jumlah quiz per status (baris ringkasan daftar). */
+  statusCounts?: Record<string, number>;
+  /** GET /api/questions: jumlah soal kelompok aktif pada filter saat ini. */
+  activeCount?: number;
+  /** GET /api/questions: total - activeCount (kelompok arsip/nonaktif). */
+  draftCount?: number;
 }
 
 export interface ApiErrorBody {

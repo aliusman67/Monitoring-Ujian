@@ -24,8 +24,9 @@ export const POST = handle(async (request: Request) => {
   await rateLimitIp('token', ip === 'unknown' ? undefined : ip, 20, 2_000, 300);
   await rateLimit(`token:id:${identifierKey}`, 8, 300);
 
+  // Username untuk semua role; NIP khusus guru (lihat docs/API.md).
   const user = await prisma.user.findFirst({
-    where: { OR: [{ username: identifier }, { email: identifierKey }] },
+    where: { OR: [{ username: identifier }, { guru: { nip: identifier } }] },
     select: {
       id: true,
       username: true,
@@ -41,7 +42,7 @@ export const POST = handle(async (request: Request) => {
 
   // Samakan durasi dengan menjalankan bcrypt walau identifier tak dikenal
   // (hash dummy) agar side-channel waktu tidak membocorkan akun terdaftar.
-  const invalid = ApiError.unauthorized('Username/email atau password salah');
+  const invalid = ApiError.unauthorized('Username/NIP atau password salah');
   const passwordValid = await verifyPassword(body.password, user?.passwordHash);
   if (!user || !passwordValid) {
     if (user) {

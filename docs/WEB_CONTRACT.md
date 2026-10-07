@@ -33,13 +33,13 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 ## Bank soal (guru/admin)
 - `GET /api/question-groups?page&search&status` → `[{ id, title, description, status, creator: { id, name }, questionCount, createdAt }]`
 - `POST /api/question-groups` `{ title, description? }`; `PATCH /api/question-groups/{id}` `{ title?, description?, status? }`; `DELETE` 409 bila masih berisi soal
-- `GET /api/questions?page&search&groupId&type` → `[{ id, content, type, points, group: { id, title }, optionCount, createdAt }]`
+- `GET /api/questions?page&search&groupId&type` → `[{ id, content, type, points, group: { id, title }, optionCount, createdAt }]`; `meta` membawa `activeCount`/`draftCount` (footer "N soal · X aktif · Y draft")
 - `GET /api/questions/{id}` → + `options: [{ id, optionLabel, optionText, isCorrect }]`, `explanation`, `imageUrl`
 - `POST /api/questions` / `PUT /api/questions/{id}` `{ questionGroupId, type: 'multiple_choice'|'essay', content, points, explanation?, imageUrl?, options?: [{ optionLabel, optionText, isCorrect }] }` (essay: tanpa options; MC: tepat satu isCorrect)
 - `DELETE /api/questions/{id}`; `GET /api/questions/template` blob; `POST /api/questions/import` multipart `file` + `groupId`
 
 ## Quiz (guru/admin)
-- `GET /api/quizzes?page&search&status` → `[{ id, title, status, scheduledStartAt, scheduledEndAt, maxViolations, passingScore, participantCount, creator: { id, name } }]`
+- `GET /api/quizzes?page&search&status` → `[{ id, title, status, scheduledStartAt, scheduledEndAt, maxViolations, passingScore, participantCount, creator: { id, name } }]`; `meta.statusCounts` = jumlah per status milik user (footer "1 berlangsung · 5 terjadwal · …")
 - `GET /api/quizzes/{id}` → detail draft: + `targets: [{ id, classId?, studentId?, class?: { id, name }, student?: { id, nis, name } }]`, `questions: [{ id, sourceQuestionId, questionOrder, type, content, points }]`, flag perlindungan
 - `POST /api/quizzes` & `PATCH /api/quizzes/{id}` `{ title, description?, scheduledStartAt, scheduledEndAt, maxViolations, randomizeQuestions, randomizeAnswers, passingScore, showResultToStudent, targets: [{ classId } | { studentId }][], questions: [{ sourceQuestionId, points? }][] }`
 - Konflik jadwal saat create/PATCH/publish → 409 `details: { conflicts: [{ id, title, scheduledStartAt, scheduledEndAt }] }`
@@ -51,7 +51,8 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `GET /api/quizzes/{id}/participants/{participantId}` → detail + timeline pelanggaran `[{ id, typeCode, label, category, action, occurredAt, metadata }]` + answers
 - `POST /api/quizzes/{id}/participants/{participantId}/kick` `{ reason }`
 - `GET /api/quizzes/{id}/results` → `{ quiz, stats: { average, highest, lowest, passedCount, participantCount }, participants: [{ id, user, className, status, score|null, isPassed|null, violationCount, submittedAt, essayPending }] }`
-- `GET /api/quizzes/{id}/export?format=xlsx|csv&includeViolations&includeAnswers` → blob
+- `GET /api/quizzes/{id}/report` → `{ quiz: { …, teacherName, classNames }, columns: [{ code, label, category, count }], rows: [{ participantId, name, nis, className, status, score|null, total, counts: { [typeCode]: n } }], summary: { alerts, blocked, total, participantsWithAlerts, stoppedParticipants, completedParticipants } }` — layar "Detail Riwayat Quiz" (`/quizzes/{id}/report`)
+- `GET /api/quizzes/{id}/export?format=xlsx|csv|pdf&includeViolations&includeAnswers` → blob
 - Grading esai: `GET /api/quizzes/{id}/grading` → `[{ participantId, userName, nis, className, status, essayCount, gradedCount, pendingCount, score }]`;
   `GET /api/quizzes/{id}/grading/{participantId}` → `{ participant, items: [{ answerId, position, type, content, points, answerText, selectedOptionLabel, pointsAwarded, isCorrect }] }`;
   `PATCH /api/quizzes/{id}/grading/answers/{answerId}` `{ pointsAwarded, isCorrect? }` (answerId = string id bigint quiz_answers)

@@ -311,6 +311,9 @@ export default function QuestionsPage() {
           <p className="text-xs text-muted">
             {meta?.total ?? visibleRows.length} soal
             {groupId ? ` · ${groupById.get(Number(groupId))?.title ?? ''}` : ''}
+            {meta?.activeCount !== undefined && meta?.draftCount !== undefined
+              ? ` · ${meta.activeCount} aktif · ${meta.draftCount} draft`
+              : ''}
           </p>
         </div>
       )}

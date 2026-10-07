@@ -26,8 +26,9 @@ export const POST = handle(async (request: Request) => {
     message: 'Jika akun terdaftar, tautan reset password telah dikirim',
   });
 
+  // Identifier sama dengan jalur login: username ATAU NIP guru.
   const user = await prisma.user.findFirst({
-    where: { OR: [{ username: body.identifier }, { email: identifierKey }] },
+    where: { OR: [{ username: body.identifier }, { guru: { nip: body.identifier } }] },
     select: { id: true, status: true },
   });
 
@@ -49,9 +50,10 @@ export const POST = handle(async (request: Request) => {
 
   const resetUrl = `${env.appUrl}/reset-password?token=${rawToken}`;
 
-  // TODO: kirim lewat layanan email. Selama development, token dicetak ke log
-  // server agar alur reset dapat diuji tanpa SMTP.
-  if (!env.isProduction) {
+  // TODO: kirim lewat layanan email. Selama development (DEBUG_MODE aktif),
+  // token dicetak ke log server agar alur reset dapat diuji tanpa SMTP.
+  // Di production debug dipaksa mati sehingga tautan tidak pernah bocor.
+  if (env.debug) {
     console.info(`[auth] tautan reset password untuk ${body.identifier}: ${resetUrl}`);
   }
 

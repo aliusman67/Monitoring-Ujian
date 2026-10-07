@@ -199,3 +199,45 @@ export interface ClassStudent {
   name: string;
   gender?: string | null;
 }
+
+/** GET /api/quizzes/{id}/report — "Detail Riwayat Quiz" (matriks pelanggaran). */
+export interface ReportColumn {
+  code: string;
+  label: string;
+  category?: string;
+  count: number;
+}
+
+export interface ReportRow {
+  participantId: number;
+  name: string;
+  nis: string;
+  className: string | null;
+  status: string;
+  score: number | null;
+  total: number;
+  counts: Record<string, number>;
+}
+
+export interface ReportData {
+  quiz: {
+    id: number;
+    title: string;
+    status: string;
+    scheduledStartAt?: string | null;
+    scheduledEndAt?: string | null;
+    endedAt?: string | null;
+    teacherName?: string | null;
+    classNames: string[];
+  };
+  columns: ReportColumn[];
+  rows: ReportRow[];
+  summary: {
+    alerts: number;
+    blocked: number;
+    total: number;
+    participantsWithAlerts: number;
+    stoppedParticipants: number;
+    completedParticipants: number;
+  };
+}

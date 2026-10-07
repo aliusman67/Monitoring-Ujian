@@ -250,7 +250,12 @@ export default function QuizzesPage() {
             }
           />
           {meta ? <Pagination meta={meta} onPage={setPage} /> : null}
-          <p className="text-xs text-muted">{meta?.total ?? rows.length} quiz</p>
+          <p className="text-xs text-muted">
+            {meta?.total ?? rows.length} quiz
+            {meta?.statusCounts
+              ? ` · ${meta.statusCounts.ongoing ?? 0} berlangsung · ${meta.statusCounts.scheduled ?? 0} terjadwal · ${meta.statusCounts.draft ?? 0} draft · ${meta.statusCounts.completed ?? 0} selesai`
+              : ''}
+          </p>
         </div>
       )}
 

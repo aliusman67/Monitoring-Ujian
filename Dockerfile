@@ -6,16 +6,18 @@
 #   development  (target: development, docker-compose.yml)
 #     - `npm run dev` : hot reload / compile-on-request, murah untuk coding,
 #       TIDAK layak dipakai saat ujian.
-#     - NODE_ENV=development : schema.ts tidak di-bundle, logging Prisma longgar,
+#     - NODE_ENV=development + DEBUG_MODE=true : logging Prisma longgar,
 #       cookie Secure DIMATIKAN (http localhost), reset-password URL dicetak ke
 #       log agar bisa diuji tanpa SMTP.
-#     - Semua konfigurasi datang RUNTIME lewat env_file .env compose.
+#     - Semua konfigurasi datang RUNTIME lewat env_file .env (dev) compose.
 #
 #   production   (target: production, docker-compose.prod.yml)
 #     - Build sekali (standalone output) -> `node server.js`.
 #     - NODE_ENV=production : cookie Secure, HSTS aktif, log Prisma minimal,
-#       tautan reset TIDAK dicetak.
+#       tautan reset TIDAK dicetak. Mode debug dipaksa mati (ENV DEBUG_MODE=
+#       false di sini + guard di src/lib/env.ts) walau .env.production salah.
 #     - Non-root, healthcheck, tanpa source map/dev tooling.
+#     - Konfigurasi runtime lewat env_file .env.production (bukan .env dev).
 #
 # PENTING: TIDAK ADA secret yang di-bake ke image di kedua stage. Nilai runtime
 # selalu lewat environment. .dockerignore memblokir .env* dari context build.
@@ -81,8 +83,11 @@ RUN npm run build
 # ---------- production ----------
 FROM base AS production
 ARG APP_VERSION
+# DEBUG_MODE=false dipatok di image: perlindungan berlapis agar mode debug
+# tidak pernah aktif di produksi walau file env runtime salah mengisi.
 ENV NODE_ENV=production \
     NEXT_TELEMETRY_DISABLED=1 \
+    DEBUG_MODE=false \
     PORT=3000 \
     HOSTNAME=0.0.0.0
 # HOSTNAME=0.0.0.0 wajib: default Next standalone bind ke localhost dan
@@ -90,8 +95,8 @@ ENV NODE_ENV=production \
 LABEL org.opencontainers.image.title="exam-monitoring-api" \
       org.opencontainers.image.version="${APP_VERSION}" \
       env="production"
-# Kontrak environment RUNTIME produksi (diisi via .env compose -f
-# docker-compose.prod.yml, JANGAN bake ke image):
+# Kontrak environment RUNTIME produksi (diisi via .env.production + compose -f
+# docker-compose.prod.yml --env-file .env.production, JANGAN bake ke image):
 #   wajib : DATABASE_URL, JWT_ACCESS_SECRET, JWT_REFRESH_SECRET
 #   signature: SIGNATURE_ENFORCE (off|warn|jwt|all) + API_SIGNATURE_SECRET (bila != off)
 #   opsional: REDIS_URL (multi-instance), CORS_ORIGIN (domain frontend),

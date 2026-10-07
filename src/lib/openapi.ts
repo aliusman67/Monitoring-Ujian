@@ -211,7 +211,7 @@ export const openApiSpec = {
 1. **Cookie session (web)** — POST \`/api/auth/login\` \`{ identifier, password }\` menyetel cookie httpOnly; request non-GET wajib mengirim header \`x-csrf-token\` (nilai dari respons login / cookie \`exam_csrf\`).
 2. **JWT Bearer (mobile/API)** — POST \`/api/auth/token\` → akses 30 menit, refresh 30 hari dengan rotasi + deteksi reuse.
 
-\`identifier\` menerima username ATAU email (username siswa = NIS, guru/admin = NIP).
+\`identifier\` menerima username ATAU NIP guru (username siswa = NIS). Login via email belum dibutuhkan dan tidak diterima.
 
 Di Swagger UI gunakan tombol **Authorize** dengan access token (skema \`bearerAuth\`). Catatan: request via UI ini tidak membawa CSRF header — jalur cookie untuk 'Try it out' terbatas pada GET; pakai curl untuk jalur web.
 
@@ -518,7 +518,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Login jalur web (cookie session + CSRF)',
         security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier', 'password'], properties: { identifier: { type: 'string', maxLength: 255, description: 'Username ATAU email' }, password: { type: 'string' } } }, example: { identifier: 'admin', password: 'Admin#12345' } } } },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier', 'password'], properties: { identifier: { type: 'string', maxLength: 255, description: 'Username ATAU NIP (email belum diterima)' }, password: { type: 'string' } } }, example: { identifier: 'admin', password: 'Admin#12345' } } } },
         responses: {
           200: okData('Session dibuat; cookie exam_session + exam_csrf diset. Kirim csrfToken balik lewat header x-csrf-token pada request non-GET.', {
             type: 'object',
@@ -543,7 +543,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Login jalur mobile/API (access + refresh token)',
         security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier', 'password'], properties: { identifier: { type: 'string', description: 'Username ATAU email' }, password: { type: 'string' }, deviceId: { type: 'string', maxLength: 255 } } }, example: { identifier: '20251010', password: 'Siswa#12345', deviceId: 'android-123' } } } },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier', 'password'], properties: { identifier: { type: 'string', description: 'Username ATAU NIP (email belum diterima)' }, password: { type: 'string' }, deviceId: { type: 'string', maxLength: 255 } } }, example: { identifier: '20251010', password: 'Siswa#12345', deviceId: 'android-123' } } } },
         responses: {
           200: okData('Pakai accessToken sebagai Authorization: Bearer; tukar refreshToken di /api/auth/refresh.', {
             type: 'object',
@@ -621,7 +621,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Auth'],
         summary: 'Minta tautan reset (respons selalu generik — anti enumerasi)',
         security: [],
-        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier'], properties: { identifier: { type: 'string', description: 'Username ATAU email' } } } } } },
+        requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['identifier'], properties: { identifier: { type: 'string', description: 'Username ATAU NIP (email belum diterima)' } } } } } },
         responses: { 200: okData('Pesan generik', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Jika akun terdaftar, tautan reset password telah dikirim' }), 429: error('RATE_LIMITED', '10/IP & 3/identifier per 15 menit') },
       },
     },
@@ -762,7 +762,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Questions'],
         summary: 'Daftar bank soal (GURU/ADMIN) — list tidak memuat opsi/kunci',
         parameters: [...paginationParams, { name: 'groupId', in: 'query', schema: { type: 'integer' } }, { name: 'type', in: 'query', schema: { $ref: '#/components/schemas/QuestionType' } }],
-        responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionListItem' }, [xQuestionBrief()], { page: 1, perPage: 20, total: 5, totalPages: 1 }) },
+        responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionListItem' }, [xQuestionBrief()], { page: 1, perPage: 20, total: 5, totalPages: 1, activeCount: 4, draftCount: 1 }) },
       },
       post: { tags: ['Questions'], summary: 'Buat soal + opsi (GURU/ADMIN). Aturan: multiple_choice ≥2 opsi, label unik, tepat satu benar; essay tanpa opsi', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' }, example: { questionGroupId: X.groupId, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah …', points: 1, options: [{ optionLabel: 'A', optionText: '32', isCorrect: false }, { optionLabel: 'B', optionText: '42', isCorrect: true }] } } } }, responses: { 201: created('Terkirim (detail termasuk kunci)', { type: 'object' }, {
           id: X.soalId,
@@ -824,7 +824,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           createdAt: X.created,
           creator: { id: X.guruId, name: 'Budi Santoso' },
           participantCount: 30,
-        }], { page: 1, perPage: 20, total: 1, totalPages: 1 }) },
+        }], { page: 1, perPage: 20, total: 1, totalPages: 1, statusCounts: { draft: 2, scheduled: 5, ongoing: 1, completed: 16 } }) },
       },
       post: { tags: ['Quizzes'], summary: 'Buat quiz (GURU/ADMIN) — lahir sebagai draft, langsung dengan targets + pick soal; konflik jadwal ⇒ 409 + details.conflicts', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 201: created('Draft dibuat', { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' } } }, { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'draft' }), 409: error('CONFLICT', 'bentrok jadwal'), 422: error('UNPROCESSABLE', 'soal sumber tidak ditemukan') } },
     },
@@ -987,8 +987,16 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           ],
         }) } },
     },
+    '/api/quizzes/{id}/report': {
+      get: { tags: ['Results'], summary: 'Laporan aktivitas ujian "Detail Riwayat Quiz" (pemilik/ADMIN) — matriks pelanggaran per peserta per jenis (hanya jenis yang terjadi), ringkasan alert (action=warning) vs aktivitas diblokir (action=terminated)', parameters: [idPath()], responses: { 200: okData('Laporan', { type: 'object', properties: { quiz: { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, status: { type: 'string' }, scheduledStartAt: { type: 'string', format: 'date-time', nullable: true }, scheduledEndAt: { type: 'string', format: 'date-time', nullable: true }, endedAt: { type: 'string', format: 'date-time', nullable: true }, teacherName: { type: 'string', nullable: true }, classNames: { type: 'array', items: { type: 'string' } } } }, columns: { type: 'array', items: { type: 'object', properties: { code: { type: 'string' }, label: { type: 'string' }, category: { type: 'string' }, count: { type: 'integer' } } } }, rows: { type: 'array', items: { type: 'object', properties: { participantId: { type: 'integer' }, name: { type: 'string' }, nis: { type: 'string' }, className: { type: 'string', nullable: true }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, total: { type: 'integer' }, counts: { type: 'object', additionalProperties: { type: 'integer' } } } } }, summary: { type: 'object', properties: { alerts: { type: 'integer' }, blocked: { type: 'integer' }, total: { type: 'integer' }, participantsWithAlerts: { type: 'integer' }, stoppedParticipants: { type: 'integer' }, completedParticipants: { type: 'integer' } } } } }, {
+          quiz: { id: X.quizId, title: 'UTS Matematika — Persamaan Kuadrat', status: 'completed', scheduledStartAt: X.start, scheduledEndAt: X.end, endedAt: X.end, teacherName: 'Siti Rahmawati', classNames: ['XI IPA 1'] },
+          columns: [{ code: 'TAB_SWITCH', label: 'Pindah tab', category: 'FOCUS', count: 1 }, { code: 'FULLSCREEN_EXIT', label: 'Keluar dari fullscreen', category: 'NAVIGATION', count: 2 }],
+          rows: [{ participantId: X.pesertaId, name: 'Aditya Pratama', nis: '20251001', className: 'XI IPA 1', status: 'submitted', score: 88, total: 1, counts: { TAB_SWITCH: 0, FULLSCREEN_EXIT: 1 } }],
+          summary: { alerts: 4, blocked: 3, total: 7, participantsWithAlerts: 2, stoppedParticipants: 1, completedParticipants: 31 },
+        }), 404: error('NOT_FOUND', 'quiz tidak ditemukan') } },
+    },
     '/api/quizzes/{id}/export': {
-      get: { tags: ['Results'], summary: 'Unduh hasil (pemilik/ADMIN) — xlsx multi-sheet (Ringkasan/Hasil/Pelanggaran/Jawaban); csv sheet Hasil saja + guard formula injection', parameters: [idPath(), { name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv'], default: 'xlsx' } }, { name: 'includeViolations', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'true' } }, { name: 'includeAnswers', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }], responses: { 200: { description: 'Berkas biner; audit quiz.export dicatat', content: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: { type: 'string', format: 'binary' } }, 'text/csv': { schema: { type: 'string', format: 'binary' } } } } } },
+      get: { tags: ['Results'], summary: 'Unduh hasil (pemilik/ADMIN) — xlsx multi-sheet (Ringkasan/Pelanggaran/Jawaban); csv sheet pertama + guard formula injection; pdf tabel per sheet (generator minimal tanpa dependensi)', parameters: [idPath(), { name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv', 'pdf'], default: 'xlsx' } }, { name: 'includeViolations', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'true' } }, { name: 'includeAnswers', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }], responses: { 200: { description: 'Berkas biner; audit quiz.export dicatat', content: { 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': { schema: { type: 'string', format: 'binary' } }, 'text/csv': { schema: { type: 'string', format: 'binary' } }, 'application/pdf': { schema: { type: 'string', format: 'binary' } } } } } },
     },
 
     '/api/student/quizzes': {
@@ -1124,7 +1132,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     },
 
     '/api/docs/openapi.json': {
-      get: { tags: ['Utility'], summary: 'Dokumen OpenAPI 3.0 mentah (spek ini sendiri)', security: [], responses: { 200: { description: 'JSON spek', content: { 'application/json': { schema: { type: 'object' } } } } } },
+      get: { tags: ['Utility'], summary: 'Dokumen OpenAPI 3.0 mentah (spek ini sendiri) — khusus admin', security: [{ bearerAuth: [] }, { cookieSession: [] }], responses: { 200: { description: 'JSON spek', content: { 'application/json': { schema: { type: 'object' } } } }, 401: { description: 'Belum login' }, 403: { description: 'Hanya role admin' } } },
     },
   },
 };
