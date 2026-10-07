@@ -14,6 +14,13 @@
 # compose menggabungkan list (ports/volumes/command) dengan append, bukan
 # replace - hasil merge kedua file justru merusak definisi produksi.
 #
+# PENTING — LOGIN LOOPING VIA HTTP/IP: cookie session diberi atribut Secure
+# di production (COOKIE_SECURE=true default). Browser MENOLAK cookie Secure di
+# http://<ip-lan>:3000 (tapi mengistimewakan http://localhost) => login tampak
+# sukses namun terus terlempar ke /login. Solusi: (1) pasang reverse proxy TLS,
+# atau (2) khusus jaringan tertutup/audit: COOKIE_SECURE=false di .env.production.
+# Detail + panduan Burp: README § "Akses LAN & audit API (Burp)".
+#
 # Kenapa penting untuk 1231 siswa:
 #   - `npm run dev` (stack dev) me-compile per request dan boros CPU - tidak
 #     layak saat ujian. Target `production` = Next standalone, satu proses

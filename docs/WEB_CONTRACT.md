@@ -23,7 +23,7 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `GET /api/users/{id}`; `PATCH /api/users/{id}` (field sama, opsional; `status` untuk aktif/nonaktif); `DELETE /api/users/{id}` = nonaktifkan (`?hard=true` menolak bila ada riwayat ujian)
 - `POST /api/users/import` multipart `file` + query `role`; `GET /api/users/template?role=` → blob xlsx
 
-## Kelas & tahun ajaran (admin)
+## Kelas & tahun ajaran (admin; **GET kelas/roster juga guru** — wizard quiz butuh daftar kelas & siswa)
 - `GET /api/academic-years` → `[{ id, name, isActive, classCount }]`; `POST /api/academic-years` `{ name }`; `PATCH /api/academic-years/{id}/activate`
 - `GET /api/classes?page&search&academicYearId&status` → `[{ id, name, status, academicYear: { id, name }, studentCount }]`
 - `POST /api/classes` `{ name, academicYearId }` atau batch `{ classes: [{ name, academicYearId }] }`
@@ -38,6 +38,7 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `GET /api/questions/{id}` → + `options: [{ id, optionLabel, optionText, isCorrect }]`, `explanation`, `imageUrl`
 - `POST /api/questions` / `PUT /api/questions/{id}` `{ questionGroupId, type: 'multiple_choice'|'essay', content, points, explanation?, imageUrl?, options?: [{ optionLabel, optionText, isCorrect }] }` (essay: tanpa options; MC: tepat satu isCorrect)
 - `DELETE /api/questions/{id}`; `GET /api/questions/template` blob; `POST /api/questions/import` multipart `file` + `groupId`
+- **Rich text `content`**: subset markup toolbar — `**b** *i* __u__ - daftar $rumus$ [teks](https://…)`; dirender komponen `<RichText/>` (exam, hasil, modal, wizard preview pakai `stripRichText`). Simpan apa adanya; tanpa sanitasi HTML karena renderer tak pernah menyuntikkan markup mentah.
 - **Gambar soal**: form memanggil `POST /api/uploads/question-image` (multipart `file`, kirim via `api.upload`) → `{ url }`, nilai `url` itulah yang dikirim sebagai `imageUrl` ke POST/PUT questions. Browser WAJIB kompres dulu: resize sisi terpanjang ≤1600px + `canvas.toBlob('image/webp', 0.85)` (fallback jpeg). Base64 di `imageUrl` ditolak validasi server.
 
 ## Quiz (guru/admin)

@@ -133,7 +133,8 @@ pekerjaan tersendiri).
 [ ] TRUST_PROXY=false bila tanpa reverse proxy; true + proxy menimpa header bila di belakang nginx/LB
 [ ] SIGNATURE_ENFORCE=warn dulu (amati log), lalu jwt/all untuk klien mobile
 [ ] REDIS_URL diset bila multi-instance (rate limit/nonce/event konsisten)
-[ ] HTTPS end-to-end (cookie & HSTS sudah Secure saat NODE_ENV=production)
+[ ] HTTPS end-to-end (cookie & HSTS sudah Secure saat NODE_ENV=production; TANPA TLS, login via http://<ip-LAN> looping karena browser menolak cookie Secure — lihat README §D; COOKIE_SECURE=false hanya untuk jaringan tertutup/audit sementara)
+[ ] Setelah audit Burp via COOKIE_SECURE=false, kembalikan ke true dan rebuild/restart stack
 [ ] SMTP untuk tautan reset password (jangan biarkan development logging)
 [ ] Log server dirotasi & diakses terbatas (unhandled error memuat detail internal)
 [ ] docker compose -f docker-compose.prod.yml (node server.js, bukan npm run dev)

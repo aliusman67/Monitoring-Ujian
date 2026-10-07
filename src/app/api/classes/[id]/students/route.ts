@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, ok, parseBody, parseQuery } from '@/lib/http';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdmin, requireStaff } from '@/lib/auth';
 import { enrollStudentsSchema } from '@/lib/validators/master';
 import { z } from 'zod';
 import { writeAudit } from '@/lib/audit';
@@ -36,7 +36,7 @@ function rosterDto(entry: RosterEntry) {
 
 /** GET /api/classes/{id}/students - roster kelas. */
 export const GET = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
-  await requireAdmin(request);
+  await requireStaff(request);
   const { id } = await context.params;
   const classId = assertId(id);
 

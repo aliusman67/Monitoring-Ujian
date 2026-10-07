@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, ok, parseBody } from '@/lib/http';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdmin, requireStaff } from '@/lib/auth';
 import { updateClassSchema } from '@/lib/validators/master';
 import { writeAudit } from '@/lib/audit';
 
@@ -8,7 +8,7 @@ export const dynamic = 'force-dynamic';
 
 /** GET /api/classes/{id} - detail kelas beserta jumlah siswa. */
 export const GET = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
-  await requireAdmin(request);
+  await requireStaff(request);
   const { id } = await context.params;
   const classId = assertId(id);
 

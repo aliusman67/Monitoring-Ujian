@@ -20,6 +20,9 @@ function int(name: string, fallback: number, min = 1): number {
 /** Cegah peringatan "DEBUG_MODE diabaikan" dicetak berkali-kali. */
 let productionDebugWarned = false;
 
+/** Cegah peringatan cookie insecure dicetak berkali-kali. */
+let insecureCookieWarned = false;
+
 export type SignatureEnforceMode = 'off' | 'warn' | 'jwt' | 'all';
 
 const SIGNATURE_MODES: SignatureEnforceMode[] = ['off', 'warn', 'jwt', 'all'];
@@ -70,6 +73,38 @@ export const env = {
       return false;
     }
     return process.env.DEBUG_MODE !== 'false';
+  },
+  /**
+   * Apakah cookie session & CSRF memakai atribut `Secure`.
+   *
+   * Default ikut lingkungan: produksi = true (kuk hanya lewat HTTPS).
+   * Override eksplisit `COOKIE_SECURE=true|false`.
+   *
+   * MASALAH YANG DISELESAIKAN: stack produksi diakses lewat plain HTTP dari
+   * IP LAN (`http://192.168.x.x:3000`) — browser MENOLAK menyimpan cookie
+   * `Secure` di origin non-HTTPS, sehingga login "sukses" (200 + Set-Cookie)
+   * tapi sesi tidak pernah tersimpan → portal melempar balik ke /login tanpa
+   * habis. Lewat `http://localhost` masalah ini tersembunyi karena browser
+   * memperlakukan localhost sebagai secure context — itulah sebabnya "via
+   * localhost bisa, via IP looping".
+   *
+   * PILIHAN:
+   *   1. Paling tepat — hentikan TLS di reverse proxy (nginx/Caddy/Traefik)
+   *      di depan api, biarkan nilai default true.
+   *   2. Jaringan tertutup sekolah / sesi audit sementara (Burp) — set
+   *      `COOKIE_SECURE=false`; kembalikan true begitu selesai.
+   */
+  get cookieSecure(): boolean {
+    const raw = process.env.COOKIE_SECURE?.trim().toLowerCase();
+    if (raw === 'true' || raw === '1') return true;
+    if (raw === 'false' || raw === '0') {
+      if (this.isProduction && !insecureCookieWarned) {
+        insecureCookieWarned = true;
+        console.warn('[env] COOKIE_SECURE=false di production: cookie session/CSRF ikut terkirim lewat HTTP tanpa TLS. Hanya tepat untuk jaringan tertutup atau keperluan audit sementara.');
+      }
+      return false;
+    }
+    return this.isProduction;
   },
   /**
    * URL Redis, mis. `redis://redis:6379` (compose) atau

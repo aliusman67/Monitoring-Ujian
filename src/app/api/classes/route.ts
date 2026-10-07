@@ -1,15 +1,15 @@
 import { prisma } from '@/lib/prisma';
 import { buildPageMeta, created, handle, paginated, parseBody, parseQuery } from '@/lib/http';
-import { requireAdmin } from '@/lib/auth';
+import { requireAdmin, requireStaff } from '@/lib/auth';
 import { createClassSchema, listClassesSchema } from '@/lib/validators/master';
 import { writeAudit } from '@/lib/audit';
 import type { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
 
-/** GET /api/classes - daftar kelas (admin & guru). */
+/** GET /api/classes - daftar kelas (admin & guru; guru butuh untuk target quiz). */
 export const GET = handle(async (request: Request) => {
-  await requireAdmin(request);
+  await requireStaff(request);
   const query = parseQuery(request, listClassesSchema);
 
   const where: Prisma.ClassWhereInput = {

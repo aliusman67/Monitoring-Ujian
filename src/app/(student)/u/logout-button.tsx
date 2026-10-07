@@ -1,11 +1,9 @@
 'use client';
 
-import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
 import { api } from '@/lib/api-client';
 
 export function StudentTopbarLogout() {
-  const router = useRouter();
   return (
     <Button
       variant="secondary"
@@ -14,8 +12,9 @@ export function StudentTopbarLogout() {
         try {
           await api.post('/api/auth/logout', {});
         } finally {
-          router.push('/login');
-          router.refresh();
+          // Muat ulang dokumen: sesi baru (kosong) dibaca server layout,
+          // tanpa request RSC bawa header protokol router.
+          window.location.assign('/login');
         }
       }}
     >

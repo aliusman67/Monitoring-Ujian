@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useState } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/Button';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
@@ -213,6 +214,7 @@ export default function QuizzesPage() {
           placeholder="Judul quiz"
           value={searchText}
           onChange={(event) => setSearchText(event.target.value)}
+          maxLength={LIMITS.search}
           trailing={<Icon name="search" size={18} />}
         />
       </div>

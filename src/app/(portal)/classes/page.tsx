@@ -7,6 +7,7 @@
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Badge } from '@/components/ui/Badge';
@@ -209,6 +210,7 @@ export default function ClassesPage() {
             value={searchInput}
             onChange={(e) => onSearchChange(e.target.value)}
             placeholder="contoh: X IPA"
+            maxLength={LIMITS.search}
             trailing={<img src="/icons/search.svg" alt="" width={18} height={18} className="shrink-0" />}
           />
         </div>
@@ -259,6 +261,7 @@ export default function ClassesPage() {
                   value={newYearName}
                   onChange={(e) => setNewYearName(e.target.value)}
                   placeholder="contoh: 2027/2028"
+                  maxLength={LIMITS.academicYearName}
                   required
                 />
                 <Button type="submit" size="sm" variant="secondary" loading={yearBusy} disabled={!newYearName.trim()}>

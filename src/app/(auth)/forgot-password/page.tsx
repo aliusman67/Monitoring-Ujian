@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import Link from 'next/link';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/Button';
@@ -57,6 +58,7 @@ export default function ForgotPasswordPage() {
               label="Username atau NIP"
               value={identifier}
               onChange={(event) => setIdentifier(event.target.value)}
+              maxLength={LIMITS.identifier}
               required
             />
             {error ? (

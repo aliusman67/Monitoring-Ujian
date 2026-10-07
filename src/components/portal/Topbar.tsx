@@ -106,8 +106,10 @@ export function Topbar() {
     } catch {
       // sesi dianggap habis walau request gagal
     }
-    router.replace('/login');
-    router.refresh();
+    // Navigasi dokumen penuh: selain bersih dari request RSC (header
+    // protokol router), juga wipe cache client-router — data quiz/soal yang
+    // sempat diprefetch tidak tertinggal di memori browser pasca-logout.
+    window.location.replace('/login');
   }
 
   return (

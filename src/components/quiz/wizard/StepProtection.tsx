@@ -6,6 +6,7 @@
  */
 
 import { Input } from '@/components/ui/Field';
+import { LIMITS } from '@/lib/form-limits';
 import { Toggle } from '@/components/quiz/Toggle';
 import { WizardPanel } from './WizardPanel';
 import type { WizardDraft } from './draft';
@@ -26,6 +27,7 @@ export function StepProtection({
           label="Maks. Pelanggaran"
           type="number"
           min={0}
+          max={LIMITS.maxViolations}
           value={draft.maxViolations}
           onChange={(event) => patch({ maxViolations: event.target.value })}
           error={errors.maxViolations}

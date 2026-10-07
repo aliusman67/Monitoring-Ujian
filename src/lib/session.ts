@@ -35,7 +35,12 @@ export interface ResolvedSession {
 function cookieBaseOptions() {
   return {
     httpOnly: true,
-    secure: env.isProduction,
+    // `Secure` default nyala hanya di production. Browser menolak cookie
+    // Secure lewat http://<ip-LAN> (berbeda dari http://localhost yang
+    // dianggap secure context) — jika produksi dipublikasikan via HTTP di
+    // jaringan sekolah, set COOKIE_SECURE=false di .env.production atau
+    // pasang TLS di depan (lihat getter env.cookieSecure).
+    secure: env.cookieSecure,
     sameSite: 'lax' as const,
     path: '/',
   };

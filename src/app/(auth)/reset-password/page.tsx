@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, type FormEvent } from 'react';
+import { LIMITS } from '@/lib/form-limits';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
@@ -62,6 +63,7 @@ function ResetForm() {
             label="Password baru"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
+            maxLength={LIMITS.password}
             autoComplete="new-password"
             required
           />
@@ -69,6 +71,7 @@ function ResetForm() {
             label="Ulangi password baru"
             value={confirm}
             onChange={(event) => setConfirm(event.target.value)}
+            maxLength={LIMITS.password}
             autoComplete="new-password"
             required
           />

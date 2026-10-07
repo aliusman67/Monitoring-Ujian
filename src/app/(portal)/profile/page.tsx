@@ -18,6 +18,7 @@ import { Card, CardHeader } from '@/components/ui/Card';
 import { PasswordInput } from '@/components/ui/Field';
 import { Badge } from '@/components/ui/Badge';
 import { ApiRequestError, api } from '@/lib/api-client';
+import { LIMITS } from '@/lib/form-limits';
 import { cn } from '@/lib/cn';
 
 interface ProfileMe {
@@ -199,6 +200,7 @@ export default function ProfilePage() {
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
               error={fieldErrors.currentPassword}
+              maxLength={LIMITS.password}
               autoComplete="current-password"
               required
             />
@@ -208,6 +210,7 @@ export default function ProfilePage() {
               onChange={(event) => setNewPassword(event.target.value)}
               error={fieldErrors.newPassword}
               hint="Minimal 8 karakter, memuat huruf dan angka."
+              maxLength={LIMITS.password}
               autoComplete="new-password"
               required
             />
@@ -216,6 +219,7 @@ export default function ProfilePage() {
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
               error={fieldErrors.confirmPassword}
+              maxLength={LIMITS.password}
               autoComplete="new-password"
               required
             />

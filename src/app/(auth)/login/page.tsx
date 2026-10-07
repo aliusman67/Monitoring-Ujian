@@ -7,12 +7,12 @@
 
 import { useState, type FormEvent } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { BrandMark } from '@/components/BrandMark';
 import { Button } from '@/components/ui/Button';
 import { Input, PasswordInput } from '@/components/ui/Field';
 import { ApiRequestError, api } from '@/lib/api-client';
 import { homeForRole } from '@/lib/role-home';
+import { LIMITS } from '@/lib/form-limits';
 
 interface LoginResponse {
   csrfToken: string;
@@ -26,7 +26,6 @@ interface LoginResponse {
 }
 
 export default function LoginPage() {
-  const router = useRouter();
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
@@ -50,8 +49,11 @@ export default function LoginPage() {
         setMustChange(true);
         return;
       }
-      router.push(homeForRole(data.user.role));
-      router.refresh();
+      // Navigasi dokumen penuh (bukan router.push + refresh): 1x request HTML
+      // tanpa header protokol router; juga menjamin layout server membaca
+      // cookie session baru tanpa bergantung refetch RSC.
+      window.location.assign(homeForRole(data.user.role));
+      return;
     } catch (error) {
       if (error instanceof ApiRequestError) {
         setFormError(error.body.message);
@@ -75,8 +77,9 @@ export default function LoginPage() {
     try {
       await api.post('/api/auth/change-password', { currentPassword: password, newPassword });
       const { data } = await api.post<LoginResponse>('/api/auth/login', { identifier, password: newPassword });
-      router.push(homeForRole(data.user.role));
-      router.refresh();
+      // Navigasi dokumen penuh — lihat komentar submitLogin.
+      window.location.assign(homeForRole(data.user.role));
+      return;
     } catch (error) {
       if (error instanceof ApiRequestError) {
         setChangeError(error.body.message);
@@ -114,6 +117,7 @@ export default function LoginPage() {
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               error={fieldErrors.newPassword}
+              maxLength={LIMITS.password}
               autoComplete="new-password"
               required
             />
@@ -121,6 +125,7 @@ export default function LoginPage() {
               label="Ulangi password baru"
               value={confirmPassword}
               onChange={(event) => setConfirmPassword(event.target.value)}
+              maxLength={LIMITS.password}
               autoComplete="new-password"
               required
             />
@@ -139,6 +144,7 @@ export default function LoginPage() {
               onChange={(event) => setIdentifier(event.target.value)}
               error={fieldErrors.identifier}
               placeholder=""
+              maxLength={LIMITS.identifier}
               autoComplete="username"
               required
             />
@@ -147,6 +153,7 @@ export default function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               error={fieldErrors.password}
+              maxLength={LIMITS.password}
               autoComplete="current-password"
               required
             />

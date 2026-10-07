@@ -160,9 +160,11 @@ Parameter daftar yang berlaku umum: `page`, `perPage` (maks 100), `search`,
 |---|---|---|---|
 | GET / POST | `/api/academic-years` | ADMIN | Daftar (dengan `classCount`) dan buat tahun ajaran (`name` format `YYYY/YYYY`). |
 | PATCH | `/api/academic-years/{id}/activate` | ADMIN | Aktifkan satu tahun ajaran (yang lain otomatis nonaktif). |
-| GET / POST | `/api/classes` | ADMIN | Daftar (filter `academicYearId`, `status`) dan buat kelas — satu `{ name, academicYearId }` atau batch `{ classes: [...] }`. |
-| GET / PATCH | `/api/classes/{id}` | ADMIN | Detail (`studentCount`) dan ubah `{ name?, status? }`. Tidak ada DELETE — pakai `status: "inactive"`. |
-| GET / POST / DELETE | `/api/classes/{id}/students` | ADMIN | Roster, daftarkan `{ studentIds: number[], replaceExisting? }` (id = id tabel `siswa`; default `replaceExisting=true` memindah dari kelas lain di tahun ajaran sama), keluarkan via `?studentId=`. |
+| GET | `/api/classes` | GURU/ADMIN | Daftar kelas (filter `academicYearId`, `status`) — guru butuh ini untuk memilih target kelas di wizard quiz. |
+| GET | `/api/classes/{id}` | GURU/ADMIN | Detail (`studentCount`). |
+| PATCH | `/api/classes/{id}` | ADMIN | Ubah `{ name?, status? }`. Tidak ada DELETE — pakai `status: "inactive"`. |
+| GET | `/api/classes/{id}/students` | GURU/ADMIN | Roster kelas (dipakai wizard quiz saat memilih siswa individu). |
+| POST / DELETE | `/api/classes/{id}/students` | ADMIN | Daftarkan `{ studentIds: number[], replaceExisting? }` (id = id tabel `siswa`; default `replaceExisting=true` memindah dari kelas lain di tahun ajaran sama), keluarkan via `?studentId=`. |
 
 Mata pelajaran (`/api/subjects`) dan `classrooms` **tidak ada lagi** —
 digantikan `classes` (per tahun ajaran) dan kelompok bank soal
@@ -183,6 +185,13 @@ digantikan `classes` (per tahun ajaran) dan kelompok bank soal
 | GET | `/api/questions/template` | GURU/ADMIN | Unduh template import. Query: `format`. |
 | POST | `/api/uploads/question-image` | GURU/ADMIN | Unggah gambar soal (multipart `file`). Balas `{ url }` untuk `imageUrl`. |
 | GET | `/api/uploads/questions/{file}` | PUBLIK | Sajikan gambar terunggah. Cache `immutable`; nama token acak. |
+
+**Rich text isi soal:** `content` disimpan sebagai teks polos dengan subset
+markup yang dihasilkan toolbar editor (dan dirender `<RichText/>` di web):
+\`**tebal**\`, \`*miring*\`, \`__garis bawah__\`, \`- daftar\` (baris berprefix),
+\`$rumus$\` / \`\\`kode\\`\`, \`[label](https://…)\` (hanya skema http/https;
+\`javascript:\` dan HTML mentah jadi teks literal — anti-XSS). Marker tak
+berpasangan = literal. Laporan/ekspor (xlsx/csv/pdf) menampilkan teks mentah.
 
 **Gambar soal:** JANGAN kirim base64/data URL di `imageUrl` — selalu unggah
 file dulu ke `/api/uploads/question-image` (browser sebaiknya sudah
@@ -761,7 +770,7 @@ Query `role` (default `siswa`), `format` (`xlsx|csv`). Respons = biner unduhan t
 Hanya satu tahun ajaran yang boleh aktif; invariant dijaga transaksi route DAN
 partial unique index `academic_years_single_active`.
 
-### Classes — GET/POST `/api/classes` | GET/PATCH `/api/classes/{id}`
+### Classes — GET `/api/classes` (GURU/ADMIN) · POST `/api/classes` (ADMIN) · GET/PATCH `/api/classes/{id}` (GURU baca, ADMIN ubah)
 ```jsonc
 // list item
 { "id": 2, "name": "7A", "status": "active",
@@ -771,7 +780,7 @@ partial unique index `academic_years_single_active`.
 Unik `(academicYearId, name)` → `409` bila bentrok. Tidak ada DELETE:
 nonaktifkan via `PATCH { "status": "inactive" }`.
 
-### Class students — GET/POST/DELETE `/api/classes/{id}/students`
+### Class students — GET `/api/classes/{id}/students` (GURU/ADMIN) · POST/DELETE (ADMIN)
 ```jsonc
 // GET → roster
 [ { "siswaId": 15, "userId": 45, "nis": "20251010", "name": "Andi Pratama",

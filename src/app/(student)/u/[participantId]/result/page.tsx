@@ -3,6 +3,7 @@
 /** Hasil ujian siswa: skor + pembahasan bila diizinkan guru. */
 
 import { useEffect, useState } from 'react';
+import { RichText } from '@/components/ui/RichText';
 import { useParams } from 'next/navigation';
 import Link from 'next/link';
 import { Card } from '@/components/ui/Card';
@@ -102,7 +103,7 @@ export default function StudentResultPage() {
                       : `Salah (+${item.pointsAwarded ?? 0})`}
                 </Badge>
               </div>
-              <p className="whitespace-pre-wrap text-sm text-ink">{item.content}</p>
+              <RichText text={item.content} />
               {item.type === 'multiple_choice' ? (
                 <div className="flex flex-col gap-1.5">
                   {item.review?.options.map((option) => (

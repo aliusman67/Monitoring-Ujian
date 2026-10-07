@@ -6,6 +6,7 @@
  */
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { stripRichText } from '@/lib/richtext';
 import { Badge } from '@/components/ui/Badge';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input, Select } from '@/components/ui/Field';
@@ -164,7 +165,7 @@ export function StepQuestions({
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="truncate text-[13px] font-semibold text-ink">
-                      {info?.content ?? `Soal #${q.sourceQuestionId}`}
+                      {info ? stripRichText(info.content) : `Soal #${q.sourceQuestionId}`}
                     </p>
                     {info ? (
                       <p className="text-xs text-muted">
@@ -257,7 +258,7 @@ export function StepQuestions({
                       {checked ? '✓' : ''}
                     </span>
                     <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-semibold text-ink">{question.content}</span>
+                      <span className="block text-[13px] font-semibold text-ink">{stripRichText(question.content)}</span>
                       <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
                         <span>{question.group?.title ?? '—'}</span>
                         <Badge tone="neutral">{question.type === 'essay' ? 'Esai' : 'PG'}</Badge>

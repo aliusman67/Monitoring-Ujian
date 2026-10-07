@@ -13,6 +13,7 @@ import { Modal } from '@/components/ui/Modal';
 import { MaskIcon } from '@/components/portal/MaskIcon';
 import { ApiRequestError, api } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
+import { LIMITS } from '@/lib/form-limits';
 
 export type UserRole = 'admin' | 'guru' | 'siswa';
 
@@ -184,6 +185,7 @@ export function UserFormDialog({
           onChange={(e) => setName(e.target.value)}
           error={fieldErrors.name}
           placeholder="contoh: Dewi Kartika"
+          maxLength={LIMITS.name}
           required
         />
 
@@ -196,6 +198,7 @@ export function UserFormDialog({
                 onChange={(e) => setNis(e.target.value)}
                 error={fieldErrors.nis}
                 placeholder="contoh: 20251001"
+                maxLength={LIMITS.nis}
                 required
               />
             </div>
@@ -224,6 +227,7 @@ export function UserFormDialog({
             error={fieldErrors.nip}
             hint="Username otomatis mengikuti NIP/NIK bila dibiarkan kosong."
             placeholder={role === 'guru' ? 'contoh: 198705142010012003' : 'opsional'}
+            maxLength={LIMITS.nip}
           />
         )}
 
@@ -233,6 +237,7 @@ export function UserFormDialog({
           onChange={(e) => setPassword(e.target.value)}
           error={fieldErrors.password}
           hint={editing ? 'Kosongkan bila password tidak diubah.' : undefined}
+          maxLength={LIMITS.password}
           required={!editing}
           autoComplete="new-password"
         />

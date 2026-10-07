@@ -150,6 +150,47 @@ Aturan stack produksi:
   — WAJIB `REDIS_URL` aktif, dan jaga
   `PRISMA_CONNECTION_LIMIT × jumlah replika < max_connections` Postgres (400).
 
+### D. Akses LAN & audit API (Burp)
+
+**Login looping lewat `http://<ip-lan>:3000` di stack produksi?**
+Cookie session diberi atribut `Secure` otomatis di production. Browser hanya
+mengizinkan cookie `Secure` di atas HTTPS — TETAPI memperlakukan
+`http://localhost` sebagai secure context. Akibatnya: lewat localhost masuk,
+lewat IP LAN terus terlempar ke /login (login 200 tapi cookie dibuang).
+Pilih salah satu:
+
+1. **Terbaik** — pasang reverse proxy TLS (nginx/Caddy/Traefik) di depan api,
+   akses via `https://<host>`. Cookie tetap `Secure` (default).
+2. **Jaringan tertutup sekolah / audit sementara** — set `COOKIE_SECURE=false`
+   di `.env.production`, restart: `... up -d`. Kode mencetak peringatan
+   sekali di log agar mode ini tidak diam-diam bertahan produksi.
+3. **Audit tanpa menyentuh produksi** — pakai stack dev (`docker compose up`),
+   NODE_ENV=development tidak memakai Secure cookie → HTTP polos via IP aman.
+
+**Resep Burp:**
+
+```bash
+# 0) app jalan (dev stack): docker compose up -d   ATAU prod + COOKIE_SECURE=false
+# 1) nyalakan proxy Burp (default 127.0.0.1:8080), set browser ke proxy tsb.
+# 2) buka http://<ip-mesin>:3000, login sekali — session dipakai bersama.
+# 3) audit dari Repeater: bawa cookie exam_session + header:
+#      x-csrf-token: <nilai persis cookie exam_csrf>   (double-submit, non-GET)
+```
+
+- Mau mereplikasi perilaku produksi (Secure cookie + HTTPS)? Jalankan
+  `node scripts/tls-proxy.mjs` di host — dia melayani
+  `https://<ip-mesin>:3443 → http://127.0.0.1:3000` dengan cert self-signed.
+  Install CA Burp ke browser (buka `http://burp/cert` lewat proxy), lalu arahkan
+  browser ke `https://<ip-mesin>:3443` melalui proxy Burp.
+- **Jangan hantam `/api/auth/login`** — rate limit 20/IP & 8/identifier per
+  5 menit; reuse satu session. Ganti password / reset / nonaktif user
+  mencabut session lain — buat akun tester terpisah.
+- Route SSE (`/api/quizzes/{id}/monitor/stream`) berumur panjang — matikan
+  intercept Burp untuk prefix itu agar tidak menggantung.
+- Jalur signature HMAC (mobile) ditolak tanpa header valid bila
+  `SIGNATURE_ENFORCE != off` — tanda tangani request uji via
+  `scripts/verify-signature.ts`.
+
 ---
 
 ## Environment Variable
@@ -169,6 +210,7 @@ keduanya berkomentar lengkap. Yang paling penting:
 | `CORS_ORIGIN` | `*` | Set domain frontend asli di produksi |
 | `TRUST_PROXY` | `true` | Set `false` bila API terpapar langsung tanpa reverse proxy |
 | `DEBUG_MODE` | dev `true` / prod `false` | Logging Prisma longgar & tautan reset dicetak ke log. Di `NODE_ENV=production` SELALU dipaksa mati oleh kode |
+| `COOKIE_SECURE` | kosong → prod `true` | Atribut Secure cookie session/CSRF. `false` hanya untuk jaringan tertutup/audit via `http://<ip>` (lihat §D) |
 | `APP_PORT`, `POSTGRES_PORT`, `POSTGRES_USER/PASSWORD/DB` | 3000/5432 | Port & kredensial container |
 | `ACCESS_TOKEN_TTL_MINUTES`, `REFRESH_TOKEN_TTL_DAYS`, `SESSION_TTL_HOURS` | 30/30/12 | Umur token & session |
 

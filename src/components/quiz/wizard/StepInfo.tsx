@@ -3,6 +3,7 @@
 /** Langkah 1 wizard — Informasi Dasar (Figma 5:5373). */
 
 import { Input, Textarea } from '@/components/ui/Field';
+import { LIMITS } from '@/lib/form-limits';
 import { WizardPanel } from './WizardPanel';
 import type { WizardDraft } from './draft';
 
@@ -22,6 +23,7 @@ export function StepInfo({
         value={draft.title}
         onChange={(event) => patch({ title: event.target.value })}
         error={errors.title}
+        maxLength={LIMITS.quizTitle}
         placeholder="Contoh: UTS Matematika — Persamaan Kuadrat"
       />
       <Textarea
@@ -29,6 +31,7 @@ export function StepInfo({
         value={draft.description}
         onChange={(event) => patch({ description: event.target.value })}
         error={errors.description}
+        maxLength={LIMITS.description}
         className="min-h-[100px]"
         placeholder="Jelaskan cakupan dan instruksi quiz untuk siswa…"
       />
