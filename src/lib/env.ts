@@ -114,4 +114,17 @@ export const env = {
   get signatureMaxBodyBytes() {
     return int('SIGNATURE_MAX_BODY_BYTES', 512 * 1024);
   },
+
+  // ---------------------------------------------------------------------------
+  // Upload gambar (src/lib/uploads.ts)
+  // ---------------------------------------------------------------------------
+
+  /**
+   * Batas keras ukuran file gambar yang di-unggah (byte), periksa SETELAH
+   * body terbaca. Browser sudah mengompres di sisi klien, jadi 5 MB adalah
+   * plafon longgar untuk file yang lolos kompresi. Default 5 MB.
+   */
+  get uploadMaxBytes() {
+    return int('UPLOAD_MAX_BYTES', 5 * 1024 * 1024);
+  },
 };

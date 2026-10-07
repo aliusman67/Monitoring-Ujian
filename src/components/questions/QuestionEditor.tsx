@@ -27,7 +27,53 @@ interface OptionState {
   isCorrect: boolean;
 }
 
-const MAX_IMAGE_BYTES = 2 * 1024 * 1024; // 2 MB sesuai petunjuk desain
+/**
+ * Strategi gambar soal (menghindari beban server & kegagalan validasi lama
+ * akibat data URL base64 di JSON):
+ *   1. Sisi browser: resize sisi terpanjang ke 1600 px lalu kompres ke
+ *      WebP (fallback JPEG) — foto 3-4 MB biasanya turun menjadi < 300 KB.
+ *   2. Kiriman HANYA ke POST /api/uploads/question-image (multipart) — bukan
+ *      lagi ikut di dalam body JSON /api/questions.
+ *   3. Server menyimpan ke disk dan mengembalikan URL pendek yang disimpan
+ *      ke kolom imageUrl (VarChar(500) cukup longgar).
+ */
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // samakan plafon dg server (UPLOAD_MAX_BYTES)
+const IMAGE_MAX_EDGE = 1600;
+const IMAGE_QUALITY = 0.85;
+
+/** Resize + encode ulang di canvas. Mengembalikan Blob yang lebih kecil. */
+async function compressImage(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Kanvas tidak tersedia di browser ini');
+  ctx.imageSmoothingQuality = 'high';
+  ctx.drawImage(bitmap, 0, 0, width, height);
+  bitmap.close?.();
+
+  // WebP mempertahankan transparansi PNG; jangan timpa dengan putih dulu.
+  const webp = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/webp', IMAGE_QUALITY),
+  );
+  if (webp) return webp;
+
+  // Browser tanpa dukungan WebP: JPEG butuh dasar putih — isi DI BELAKANG
+  // piksel yang sudah ada lewat komposit 'destination-over'.
+  ctx.globalCompositeOperation = 'destination-over';
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(0, 0, width, height);
+  const jpeg = await new Promise<Blob | null>((resolve) =>
+    canvas.toBlob(resolve, 'image/jpeg', IMAGE_QUALITY),
+  );
+  if (!jpeg) throw new Error('Gagal mengompres gambar');
+  return jpeg;
+}
 
 export interface QuestionEditorProps {
   mode: 'create' | 'edit';
@@ -63,6 +109,7 @@ export function QuestionEditor({
   const [formError, setFormError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [imageNotice, setImageNotice] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -135,7 +182,13 @@ export function QuestionEditor({
     });
   }
 
-  function pickImage(event: React.ChangeEvent<HTMLInputElement>) {
+  /**
+   * Pilih gambar: kompres di browser -> unggah ke /api/uploads/question-image
+   * -> simpan URL pendek yang dikembalikan. TIDAK lagi mengubah file menjadi
+   * data URL base64 di dalam body JSON (penyebab "Data yang dikirim tidak
+   * valid": VarChar(500) & plafon body 1 MB).
+   */
+  async function pickImage(event: React.ChangeEvent<HTMLInputElement>) {
     setImageNotice(null);
     const file = event.target.files?.[0];
     event.target.value = '';
@@ -144,13 +197,32 @@ export function QuestionEditor({
       setImageNotice('Format harus PNG atau JPG.');
       return;
     }
-    if (file.size > MAX_IMAGE_BYTES) {
-      setImageNotice('Ukuran gambar maksimal 2 MB.');
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setImageNotice('Ukuran gambar maksimal 5 MB sebelum kompresi.');
       return;
     }
-    const reader = new FileReader();
-    reader.onload = () => setImageUrl(String(reader.result ?? ''));
-    reader.readAsDataURL(file);
+
+    setUploadingImage(true);
+    try {
+      let payload: Blob = await compressImage(file);
+      // Hasil kompresi justru lebih besar (gambar kecil yang sudah optimum)?
+      // Kirim aslinya — server tetap memvalidasi magic bytes.
+      if (payload.size >= file.size) payload = file;
+
+      const ext = payload.type === 'image/jpeg' ? 'jpg' : 'webp';
+      const form = new FormData();
+      form.append('file', payload, `soal.${ext}`);
+      const { data } = await api.upload<{ url: string }>('/api/uploads/question-image', form);
+      setImageUrl(data.url);
+    } catch (error) {
+      setImageNotice(
+        error instanceof ApiRequestError
+          ? error.body.message
+          : 'Gagal mengunggah gambar. Coba lagi.',
+      );
+    } finally {
+      setUploadingImage(false);
+    }
   }
 
   function validate(): boolean {
@@ -171,6 +243,11 @@ export function QuestionEditor({
 
   async function save() {
     setFormError(null);
+    // Jangan submit sebelum upload gambar selesai — imageUrl masih lama/kosong.
+    if (uploadingImage) {
+      setFormError('Tunggu gambar selesai diunggah.');
+      return;
+    }
     if (!validate()) return;
     setSaving(true);
     const body: QuestionSaveBody = {
@@ -240,8 +317,18 @@ export function QuestionEditor({
             }
             className="min-h-[120px] text-base"
           />
-          <input ref={fileRef} type="file" accept="image/png,image/jpeg" hidden onChange={pickImage} />
-          {imageUrl ? (
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/png,image/jpeg"
+            hidden
+            onChange={(event) => void pickImage(event)}
+          />
+          {uploadingImage ? (
+            <div className="flex h-[100px] w-full items-center justify-center gap-3 rounded-field border border-dashed border-line-strong bg-surface-soft text-[13px] font-semibold text-muted">
+              Mengompres &amp; mengunggah gambar…
+            </div>
+          ) : imageUrl ? (
             <div className="flex items-center gap-3 rounded-field border border-line bg-surface-soft p-3">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={imageUrl} alt="Gambar soal" className="h-16 w-16 rounded-field border border-line object-contain" />
@@ -263,7 +350,7 @@ export function QuestionEditor({
               <Icon name="image-plus" size={20} />
               <span className="flex flex-col items-start text-left leading-normal">
                 <span className="text-[13px] font-semibold text-ink">Tambahkan gambar (opsional)</span>
-                <span className="text-xs text-muted">PNG atau JPG · Maks. 2 MB</span>
+                <span className="text-xs text-muted">PNG atau JPG · Maks. 5 MB · otomatis dikecilkan &amp; dikompres</span>
               </span>
             </button>
           )}
