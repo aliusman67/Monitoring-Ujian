@@ -105,6 +105,11 @@ LABEL org.opencontainers.image.title="exam-monitoring-api" \
 
 RUN addgroup -g 1001 -S nodejs && adduser -S nextjs -u 1001
 
+# Direktori upload (UPLOAD_DIR default ./uploads relatif thd /app). Dibuat
+# SEBELUM USER + dimiliki nextjs agar named-volume `uploads:` di compose
+# mewarisi ownership ini — kontainer non-root bisa menulis tanpa chmod host.
+RUN mkdir -p /app/uploads && chown -R nextjs:nodejs /app/uploads
+
 COPY --from=builder /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static

@@ -17,6 +17,9 @@ dist
 *.sqlite
 *.dump
 
+# Hasil upload gambar soal (file runtime, bukan sumber)
+/uploads/
+
 # Sistem & editor
 .DS_Store
 Thumbs.db

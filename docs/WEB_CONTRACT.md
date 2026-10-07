@@ -10,6 +10,7 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `POST /api/auth/login` `{ identifier, password }` → `{ user: { id, username, name, email, role, avatarUrl, mustChangePassword }, csrfToken, expiresAt }`
 - `GET /api/auth/me` → profil + `role`, `nis`, `nip`, `classes: [{id,name,status}]`, `authStrategy`
 - `POST /api/auth/logout` `{ allDevices? }`; `POST /api/auth/change-password` `{ currentPassword, newPassword }`
+- **Menu profil (Topbar)** → dropdown tiga aksi: *Lihat Profil* (`/profile`), *Ganti Password* (`/profile#password` — hash membuka tab kedua), *Keluar* (POST logout → `/login`). Halaman `/profile` (admin/guru) memakai kedua endpoint di atas; tidak ada endpoint baru.
 - `POST /api/auth/forgot-password` `{ identifier }`; `POST /api/auth/reset-password` `{ token, newPassword }`
 
 ## Dashboard
@@ -37,6 +38,7 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `GET /api/questions/{id}` → + `options: [{ id, optionLabel, optionText, isCorrect }]`, `explanation`, `imageUrl`
 - `POST /api/questions` / `PUT /api/questions/{id}` `{ questionGroupId, type: 'multiple_choice'|'essay', content, points, explanation?, imageUrl?, options?: [{ optionLabel, optionText, isCorrect }] }` (essay: tanpa options; MC: tepat satu isCorrect)
 - `DELETE /api/questions/{id}`; `GET /api/questions/template` blob; `POST /api/questions/import` multipart `file` + `groupId`
+- **Gambar soal**: form memanggil `POST /api/uploads/question-image` (multipart `file`, kirim via `api.upload`) → `{ url }`, nilai `url` itulah yang dikirim sebagai `imageUrl` ke POST/PUT questions. Browser WAJIB kompres dulu: resize sisi terpanjang ≤1600px + `canvas.toBlob('image/webp', 0.85)` (fallback jpeg). Base64 di `imageUrl` ditolak validasi server.
 
 ## Quiz (guru/admin)
 - `GET /api/quizzes?page&search&status` → `[{ id, title, status, scheduledStartAt, scheduledEndAt, maxViolations, passingScore, participantCount, creator: { id, name } }]`; `meta.statusCounts` = jumlah per status milik user (footer "1 berlangsung · 5 terjadwal · …")

@@ -238,6 +238,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     { name: 'Grading', description: 'Penilaian esai oleh guru' },
     { name: 'Results', description: 'Hasil, statistik, export' },
     { name: 'Student', description: 'Sisi peserta: join, start, soal, jawaban, pelanggaran, submit, hasil' },
+    { name: 'Uploads', description: 'Unggahan gambar soal ke disk (multipart) + penyajiannya' },
     { name: 'Utility', description: 'Health check & docs' },
   ],
   components: {
@@ -450,7 +451,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           content: { type: 'string', minLength: 3 },
           points: { type: 'number', minimum: 0.25, maximum: 1000, default: 1 },
           explanation: { type: 'string', maxLength: 5000, nullable: true },
-          imageUrl: { type: 'string', maxLength: 500, nullable: true },
+          imageUrl: { type: 'string', maxLength: 500, nullable: true, description: 'URL hasil POST /api/uploads/question-image (/api/uploads/questions/<token>.<ext>) ATAU URL http(s) eksternal. Data URL base64 ditolak — unggah filenya, jangan tempel base64.' },
           options: {
             type: 'array',
             maxItems: 10,
@@ -1133,6 +1134,48 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
 
     '/api/docs/openapi.json': {
       get: { tags: ['Utility'], summary: 'Dokumen OpenAPI 3.0 mentah (spek ini sendiri) — khusus admin', security: [{ bearerAuth: [] }, { cookieSession: [] }], responses: { 200: { description: 'JSON spek', content: { 'application/json': { schema: { type: 'object' } } } }, 401: { description: 'Belum login' }, 403: { description: 'Hanya role admin' } } },
+    },
+
+    '/api/uploads/question-image': {
+      post: {
+        tags: ['Uploads'],
+        summary: 'Unggah gambar soal (multipart) — admin/guru; mengembalikan URL untuk imageUrl',
+        security: [{ bearerAuth: [] }, { cookieSession: [] }],
+        requestBody: {
+          required: true,
+          content: {
+            'multipart/form-data': {
+              schema: {
+                type: 'object',
+                required: ['file'],
+                properties: { file: { type: 'string', format: 'binary', description: 'PNG/JPG/WEBP/GIF dikenali dari magic bytes; maks UPLOAD_MAX_BYTES (default 5 MB). Browser sebaiknya sudah resize ≤1600px + kompres WebP q0.85.' } },
+              },
+            },
+          },
+        },
+        responses: {
+          200: okData(
+            'Tersimpan',
+            { type: 'object', properties: { url: { type: 'string' }, mime: { type: 'string' }, bytes: { type: 'integer' } } },
+            { url: '/api/uploads/questions/3f2a9c1d4e5b6a7c8d9e0f1a2b3c4d5e.webp', mime: 'image/webp', bytes: 148233 },
+          ),
+          413: error('PAYLOAD_TOO_LARGE', 'Gambar melebihi batas ukuran'),
+          422: error('UNPROCESSABLE', 'Bukan gambar yang didukung (magic bytes tidak cocok)'),
+        },
+      },
+    },
+
+    '/api/uploads/questions/{file}': {
+      get: {
+        tags: ['Uploads'],
+        summary: 'Sajikan gambar terunggah (publik-read; nama token acak tak dapat ditenumerasi)',
+        security: [],
+        parameters: [{ name: 'file', in: 'path', required: true, schema: { type: 'string', pattern: '^[0-9a-f]{32}\\.(png|jpg|webp|gif)$' } }],
+        responses: {
+          200: { description: 'Binari gambar + Cache-Control immutable', content: { 'image/webp': { schema: { type: 'string', format: 'binary' } }, 'image/png': { schema: { type: 'string', format: 'binary' } }, 'image/jpeg': { schema: { type: 'string', format: 'binary' } } } },
+          404: error('NOT_FOUND', 'Berkas tidak ditemukan'),
+        },
+      },
     },
   },
 };

@@ -28,6 +28,25 @@ export const listQuestionGroupsSchema = paginationSchema.extend({
  *   - multiple_choice: minimal 2 opsi, label unik, tepat satu jawaban benar
  *   - essay: tanpa opsi; penilaian manual oleh guru
  */
+/**
+ * `imageUrl` menerima dua bentuk (kolom DB VarChar(500)):
+ *   1. URL hasil upload `/api/uploads/questions/<token>.<ext>` — dari
+ *      POST /api/uploads/question-image (browser kompres -> server simpan disk).
+ *   2. URL absolut http(s) — untuk gambar eksternal yang sudah tersedia.
+ * Data URL base64 DITOLAK: tidak muat di kolom & membebani payload;
+ * gunakan endpoint upload.
+ */
+const imageUrlSchema = z
+  .string()
+  .trim()
+  .max(500, 'URL gambar maksimal 500 karakter')
+  .refine(
+    (value) =>
+      /^\/api\/uploads\/questions\/[0-9a-f]{32}\.(png|jpg|webp|gif)$/.test(value) ||
+      /^https?:\/\/\S+$/.test(value),
+    'URL gambar tidak valid — unggah lewat form (hasil: /api/uploads/questions/…) atau URL http(s)',
+  );
+
 export const createQuestionSchema = z
   .object({
     questionGroupId: idSchema,
@@ -35,7 +54,7 @@ export const createQuestionSchema = z
     content: z.string().trim().min(3, 'Isi soal minimal 3 karakter'),
     points: z.coerce.number().min(0.25, 'Poin minimal 0,25').max(1000, 'Poin maksimal 1000').default(1),
     explanation: z.string().trim().max(5000).optional().nullable(),
-    imageUrl: z.string().url('URL gambar tidak valid').max(500).optional().nullable(),
+    imageUrl: imageUrlSchema.optional().nullable(),
     options: z.array(optionInputSchema).max(10, 'Maksimal 10 opsi').optional(),
   })
   .superRefine((data, ctx) => {

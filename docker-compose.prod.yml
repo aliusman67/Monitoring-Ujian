@@ -112,6 +112,11 @@ services:
     ports:
       # Semua interface: diakses dari perangkat di jaringan sekolah, bukan hanya localhost.
       - "0.0.0.0:${APP_PORT:-3000}:3000"
+    volumes:
+      # Gambar soal tersimpan di disk (UPLOAD_DIR = ./uploads). Named volume
+      # karena (a) bertahan antar rebuild/redeploy dan (b) warisi ownership
+      # /app/uploads dari image (user non-root bisa menulis).
+      - uploads:/app/uploads
     depends_on:
       postgres:
         condition: service_healthy
@@ -132,6 +137,7 @@ services:
 
 volumes:
   postgres_prod_data:
+  uploads:
 
 networks:
   exam:

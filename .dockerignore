@@ -3,6 +3,8 @@ node_modules
 .next
 out
 dist
+# Berkas upload runtime — bukan bagian image (volume saat jalan).
+uploads
 .git
 .gitignore
 .dockerignore

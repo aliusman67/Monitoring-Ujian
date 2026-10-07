@@ -181,6 +181,15 @@ digantikan `classes` (per tahun ajaran) dan kelompok bank soal
 | DELETE | `/api/questions/{id}` | GURU/ADMIN | Hapus dari bank. Snapshot quiz tetap utuh. |
 | POST | `/api/questions/import` | GURU/ADMIN | Import CSV/Excel. Query wajib `groupId`. |
 | GET | `/api/questions/template` | GURU/ADMIN | Unduh template import. Query: `format`. |
+| POST | `/api/uploads/question-image` | GURU/ADMIN | Unggah gambar soal (multipart `file`). Balas `{ url }` untuk `imageUrl`. |
+| GET | `/api/uploads/questions/{file}` | PUBLIK | Sajikan gambar terunggah. Cache `immutable`; nama token acak. |
+
+**Gambar soal:** JANGAN kirim base64/data URL di `imageUrl` — selalu unggah
+file dulu ke `/api/uploads/question-image` (browser sebaiknya sudah
+resize ≤1600px + kompres WebP), lalu simpan URL yang dibalaskan. Server
+memvalidasi magic bytes (PNG/JPG/WEBP/GIF), menolak SVG, batas
+`UPLOAD_MAX_BYTES` (default 5 MB), menyimpan ke disk `UPLOAD_DIR`, dan
+membatasi laju 20/IP/5 menit.
 
 ```jsonc
 // POST /api/questions
@@ -429,6 +438,7 @@ Saat ini baru **endpoint auth** yang dibatasi per proses/Redis:
 | `/api/auth/refresh` | 30 per IP dan 20 per user / 5 menit |
 | `/api/auth/forgot-password` | 10 per IP dan 3 per identifier / 15 menit |
 | `/api/auth/reset-password` | 20 per IP / 15 menit |
+| `/api/uploads/question-image` | 20 per IP / 5 menit |
 
 Selain itu: stream SSE dibatasi **maks 12 koneksi aktif per quiz** (`409` bila
 penuh — tutup tab monitoring lain). Batas dihitung lewat Redis bila `REDIS_URL`
