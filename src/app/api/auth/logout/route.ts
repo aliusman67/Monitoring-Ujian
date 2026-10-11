@@ -6,6 +6,8 @@ import { destroySession } from '@/lib/session';
 import { hashToken, safeEqual } from '@/lib/crypto';
 import { verifyRefreshToken } from '@/lib/jwt';
 import { writeAudit } from '@/lib/audit';
+import { RoleName } from '@/lib/roles';
+import { forgetUser } from '@/lib/services/student-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -41,6 +43,16 @@ export const POST = handle(async (request: Request) => {
 
   if (auth?.strategy === 'session') {
     await destroySession(auth.sessionId);
+  }
+
+  // Siswa (satu sesi aktif): logout Bearer langsung membebaskan sesinya walau
+  // klien tidak mengirim refreshToken, agar perangkat lain bisa login.
+  if (auth?.strategy === 'jwt' && auth.user.role === RoleName.STUDENT && auth.authSessionId) {
+    await prisma.authSession.updateMany({
+      where: { id: auth.authSessionId, userId: auth.user.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    forgetUser(auth.user.id);
   }
 
   if (auth && body.allDevices) {

@@ -106,6 +106,7 @@ Bantu klien memakai `src/lib/signature-client.ts` (`signedFetch` / `buildSignatu
 | POST | `/api/auth/forgot-password` | PUBLIK | Minta tautan reset. Selalu membalas sukses. |
 | POST | `/api/auth/reset-password` | PUBLIK | Setel password baru dengan token dari tautan reset. |
 | POST | `/api/auth/change-password` | SEMUA | Ganti password sendiri. |
+| POST | `/api/users/{id}/reset-session` | GURU/ADMIN | Akhiri seluruh sesi login **siswa** (web & mobile) — aturan satu sesi aktif. |
 
 Login menerima **`identifier`** — username ATAU **NIP guru** (dicocokkan dari
 kolom `guru.nip`; username siswa = NIS). Login via email belum dibutuhkan,
@@ -118,6 +119,47 @@ jadi email tidak diterima sebagai identifier.
 // POST /api/auth/token  (tambahkan deviceId untuk klien mobile)
 { "identifier": "20251010", "password": "Siswa#12345", "deviceId": "android-123" }
 ```
+
+### Satu sesi aktif per siswa
+
+Berlaku **hanya untuk role siswa**, pada kedua jalur login (`/api/auth/login`
+dan `/api/auth/token`). Guru dan admin tidak berubah.
+
+- **Sesi aktif** = sesi cookie (`sessions`) atau refresh token (`auth_sessions`)
+  yang belum dicabut/kedaluwarsa **dan** punya aktivitas dalam
+  `STUDENT_SESSION_IDLE_SECONDS` terakhir (default 300).
+- **Heartbeat**: setiap request terautentikasi siswa menghitung sebagai
+  aktivitas — heartbeat ujian (15 dtk), autosave, polling, `GET /api/auth/me`.
+  Access token kini membawa klaim `sid` (id `auth_sessions`); jalur cookie
+  memakai `last_activity_at`. Aplikasi yang ditutup berhenti mengirim → sesinya
+  kedaluwarsa sendiri setelah jendela lewat. **Klien mobile sebaiknya melakukan
+  request ringan (mis. `GET /api/auth/me`) minimal tiap 60 dtk saat di depan
+  layar** agar sesi tidak diambil alih perangkat lain.
+- **Login kedua ditolak** selama sesi lain aktif:
+  ```jsonc
+  // 409
+  { "success": false, "error": { "code": "SESSION_ACTIVE",
+    "message": "Akun ini sedang aktif di perangkat lain. …",
+    "details": { "retryAfterSeconds": 240 } } }
+  ```
+  Pengecualian (dianggap perangkat yang sama): login mobile dengan `deviceId`
+  yang sama dengan sesi aktif, atau login web dari browser yang masih membawa
+  cookie session akun tersebut (mis. login ulang setelah ganti password wajib).
+- **Login berhasil mencabut semua sesi siswa yang lain.** Access token dari
+  sesi yang dicabut langsung ditolak `401` (cache validitas ≤ 30 dtk per
+  instance). Refresh token-nya dibalas
+  `401 { details: { reason: "superseded" | "reset" } }` **tanpa** memicu
+  deteksi reuse (sesi baru tidak ikut dicabut).
+- **Reset oleh guru/admin**: `POST /api/users/{id}/reset-session` (tombol
+  "Reset Sesi Login" di drawer peserta halaman monitor, dan "Reset sesi" di
+  Manajemen Pengguna). Target harus siswa (`422` selain itu).
+- **Logout Bearer siswa** tanpa `refreshToken` ikut mencabut sesi `sid`-nya.
+- Catatan: `change-password` lewat Bearer mencabut seluruh refresh token
+  (perilaku lama), sehingga token siswa ber-`sid` ikut mati — klien wajib
+  login ulang dengan password baru (sama seperti alur web).
+- Keterbatasan: access token yang terbit sebelum rotasi refresh tetap sah
+  sampai TTL-nya habis (≤ `ACCESS_TOKEN_TTL_MINUTES`), seperti sebelumnya.
+  Token lama tanpa klaim `sid` tidak menjadi heartbeat.
 
 ## Dashboard
 
@@ -575,6 +617,7 @@ setelah migrasi skema — pakai daftar ini sebagai sprint checklist:
 | `UNPROCESSABLE` | 422 | Kondisi bisnis menolak (quiz belum mulai, jendela lewat, berkas salah) |
 | `RATE_LIMITED` | 429 | Melebihi batas laju; pesan memuat detik tunggu |
 | `SIGNATURE_INVALID` | 401 | Tanda tangan HMAC salah/kedaluwarsa/replay (hanya saat penegakan diaktifkan) |
+| `SESSION_ACTIVE` | 409 | Login siswa ditolak: akun masih aktif di perangkat lain (`details.retryAfterSeconds`) |
 | `PAYLOAD_TOO_LARGE` | 413 | Body JSON > 1 MB (atau > `SIGNATURE_MAX_BODY_BYTES` untuk payload bertanda tangan; violations 128 KB) |
 | `INTERNAL_ERROR` | 500 | Kesalahan tak terduga; pesan generik, detail hanya di log server |
 
@@ -653,7 +696,9 @@ dummy), `403` akun `inactive`, `429`.
 ```
 Refresh token = JWT yang membungkus `{id auth_sessions}.{opaque}` (jti); nilai
 opaque disimpan sebagai hash SHA-256. Gunakan access sebagai
-`Authorization: Bearer <token>`.
+`Authorization: Bearer <token>`. Access token membawa klaim `sid` (id
+`auth_sessions`). Siswa: bisa `409 SESSION_ACTIVE` — lihat "Satu sesi aktif per
+siswa".
 
 ### POST /api/auth/refresh — PUBLIK
 ```jsonc
@@ -662,6 +707,18 @@ opaque disimpan sebagai hash SHA-256. Gunakan access sebagai
 200 `{ "tokens": { … } }` — pasangan baru. Rotasi: baris `auth_sessions` lama
 dicabut & ditandai `replaced_by_id`. Token terpakai dikirim ulang → dianggap
 curian: **seluruh** refresh token user dicabut, `401`. Nonaktif user → `403`.
+Pengecualian: baris yang dicabut karena sesi siswa diganti perangkat lain /
+direset guru-admin (`auth_sessions.revoke_reason`) dibalas
+`401 { details: { reason: "superseded" | "reset" } }` tanpa mencabut sesi lain.
+
+### POST /api/users/{id}/reset-session — GURU/ADMIN
+Tanpa body. Hanya untuk akun siswa (`422` selain itu, `404` bila tidak ada).
+Mencabut seluruh sesi cookie & refresh token siswa (alasan `reset`).
+```jsonc
+{ "message": "Sesi login siswa telah direset", "revokedSessions": 2 }
+```
+Dicatat di audit `auth.session_reset`. Penolakan login sesi ganda dicatat
+sebagai `auth.login_session_active`.
 
 ### POST /api/auth/logout — SEMUA
 Body opsional; jalur cookie logout tetap membersihkan cookie meski CSRF gagal

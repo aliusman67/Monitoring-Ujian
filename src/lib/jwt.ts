@@ -15,6 +15,12 @@ export interface AccessTokenClaims extends JWTPayload {
   name: string;
   /** Penanda jalur auth, agar bisa dibedakan dari session cookie saat audit. */
   typ: 'access';
+  /**
+   * id baris AuthSession penerbit token. Dipakai untuk heartbeat sesi siswa
+   * dan pencabutan seketika (reset/sesi ganda). Token lama tanpa `sid` tetap
+   * diterima sampai kedaluwarsa.
+   */
+  sid?: number;
 }
 
 export interface RefreshTokenClaims extends JWTPayload {
@@ -33,12 +39,14 @@ export async function signAccessToken(payload: {
   role: string;
   username: string;
   name: string;
+  sessionId?: number;
 }): Promise<string> {
   return new SignJWT({
     role: payload.role,
     username: payload.username,
     name: payload.name,
     typ: 'access',
+    ...(payload.sessionId ? { sid: payload.sessionId } : {}),
   })
     .setProtectedHeader({ alg: 'HS256' })
     .setSubject(String(payload.userId))

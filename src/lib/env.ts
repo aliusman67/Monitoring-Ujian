@@ -46,6 +46,14 @@ export const env = {
   get sessionIdleTimeoutMinutes() {
     return int('SESSION_IDLE_TIMEOUT_MINUTES', 120);
   },
+  /**
+   * Satu sesi aktif per siswa: sesi dianggap aktif bila ada aktivitas
+   * (request terautentikasi / heartbeat) dalam jendela ini. Setelah lewat,
+   * login dari perangkat lain diizinkan dan sesi lama dicabut.
+   */
+  get studentSessionIdleSeconds() {
+    return int('STUDENT_SESSION_IDLE_SECONDS', 300, 30);
+  },
   get passwordResetTtlMinutes() {
     return int('PASSWORD_RESET_TTL_MINUTES', 60);
   },

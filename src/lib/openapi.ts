@@ -270,7 +270,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           error: {
             type: 'object',
             properties: {
-              code: { type: 'string', enum: ['VALIDATION_ERROR', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'UNPROCESSABLE', 'RATE_LIMITED', 'SIGNATURE_INVALID', 'PAYLOAD_TOO_LARGE', 'INTERNAL_ERROR'] },
+              code: { type: 'string', enum: ['VALIDATION_ERROR', 'UNAUTHORIZED', 'FORBIDDEN', 'NOT_FOUND', 'CONFLICT', 'UNPROCESSABLE', 'RATE_LIMITED', 'SIGNATURE_INVALID', 'PAYLOAD_TOO_LARGE', 'SESSION_ACTIVE', 'INTERNAL_ERROR'] },
               message: { type: 'string' },
               details: { type: 'object', additionalProperties: true },
             },
@@ -538,6 +538,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           401: error('UNAUTHORIZED'),
           403: error('FORBIDDEN', 'akun dinonaktifkan'),
           429: error('RATE_LIMITED', '20/IP & 8/identifier per 5 menit'),
+          409: error('SESSION_ACTIVE', 'siswa: akun aktif di perangkat lain (details.retryAfterSeconds)'),
         },
       },
     },
@@ -558,6 +559,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           401: error('UNAUTHORIZED'),
           403: error('FORBIDDEN', 'akun dinonaktifkan'),
           429: error('RATE_LIMITED'),
+          409: error('SESSION_ACTIVE', 'siswa: akun aktif di perangkat lain (details.retryAfterSeconds)'),
         },
       },
     },
@@ -695,6 +697,19 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         summary: 'Buat pengguna (ADMIN) — siswa wajib nis (+classId opsional), guru/admin wajib nip; username default = nis/nip; password wajib',
         requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['role', 'name', 'password'], properties: { role: { $ref: '#/components/schemas/Role' }, name: { type: 'string', minLength: 3, maxLength: 150 }, username: { type: 'string', minLength: 3, maxLength: 100 }, email: { type: 'string', format: 'email' }, password: { type: 'string', minLength: 8, maxLength: 72 }, nis: { type: 'string', minLength: 3, maxLength: 50 }, nip: { type: 'string', minLength: 3, maxLength: 50 }, classId: { type: 'integer', description: 'Hanya untuk role siswa' }, agama: { type: 'string', nullable: true, enum: ['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Khonghucu', 'Kepercayaan'], description: 'Hanya siswa; data sensitif' }, phone: { type: 'string', nullable: true }, gender: { type: 'string', enum: ['L', 'P'], nullable: true }, avatarUrl: { type: 'string', nullable: true } } }, example: { role: 'siswa', name: 'Andi Pratama', nis: '20251234', password: 'Siswa#12345', classId: 3 } } } },
         responses: { 201: created('Terkirim', { $ref: '#/components/schemas/User' }, xUser({ nis: '20251234', username: '20251234', classes: [{ id: X.kelas7A, name: '7A' }] })), 409: error('CONFLICT', 'username/email/nis/nip sudah terpakai'), 422: error('VALIDATION_ERROR', 'nis/nip tidak sesuai role; classId bukan untuk siswa') },
+      },
+    },
+    '/api/users/{id}/reset-session': {
+      post: {
+        tags: ['Auth'],
+        summary: 'Reset seluruh sesi login SISWA (GURU/ADMIN) — aturan satu sesi aktif; token & refresh sesi itu langsung ditolak (401 reason=reset) tanpa memicu deteksi reuse',
+        parameters: [idPath('ID user siswa')],
+        responses: {
+          200: okData('Direset', { type: 'object', properties: { message: { type: 'string' }, revokedSessions: { type: 'integer' } } }, { message: 'Sesi login siswa telah direset', revokedSessions: 2 }),
+          403: error('FORBIDDEN', 'bukan guru/admin'),
+          404: error('NOT_FOUND'),
+          422: error('UNPROCESSABLE', 'target bukan siswa'),
+        },
       },
     },
     '/api/users/{id}': {
