@@ -69,7 +69,7 @@ export async function assertNoOtherActiveSession(
         lastActivityAt: { gt: cutoff },
         ...(cookieSessionId ? { id: { not: cookieSessionId } } : {}),
       },
-      select: { lastActivityAt: true },
+      select: { lastActivityAt: true, userAgent: true },
     }),
     tx.authSession.findMany({
       where: {
@@ -78,7 +78,7 @@ export async function assertNoOtherActiveSession(
         expiresAt: { gt: nowDate },
         OR: [{ lastSeenAt: { gt: cutoff } }, { lastSeenAt: null, createdAt: { gt: cutoff } }],
       },
-      select: { lastSeenAt: true, createdAt: true, deviceId: true },
+      select: { lastSeenAt: true, createdAt: true, deviceId: true, userAgent: true },
     }),
   ]);
 
@@ -86,12 +86,58 @@ export async function assertNoOtherActiveSession(
   const blockingAuth = authSessions.filter((row) => !sameDevice(row));
   if (cookieSessions.length === 0 && blockingAuth.length === 0) return;
 
-  const lastActive = Math.max(
-    ...cookieSessions.map((row) => row.lastActivityAt.getTime()),
-    ...blockingAuth.map((row) => (row.lastSeenAt ?? row.createdAt).getTime()),
-  );
-  const retryAfterSeconds = Math.max(1, Math.ceil((lastActive + windowMs - now) / 1000));
-  throw ApiError.sessionActive({ retryAfterSeconds });
+  // Sesi lain yang paling baru aktif: dasar waktu tunggu & info perangkat.
+  const candidates = [
+    ...cookieSessions.map((row) => ({ at: row.lastActivityAt.getTime(), device: describeDevice(row.userAgent, false) })),
+    ...blockingAuth.map((row) => ({
+      at: (row.lastSeenAt ?? row.createdAt).getTime(),
+      device: describeDevice(row.userAgent, true),
+    })),
+  ];
+  const latest = candidates.reduce((best, item) => (item.at > best.at ? item : best));
+  const retryAfterSeconds = Math.max(1, Math.ceil((latest.at + windowMs - now) / 1000));
+  throw ApiError.sessionActive({
+    retryAfterSeconds,
+    device: latest.device,
+    lastActiveAt: new Date(latest.at).toISOString(),
+  });
+}
+
+/**
+ * Label perangkat yang ramah dibaca siswa (mis. "Chrome di Windows",
+ * "Aplikasi Quizkan (Android)"). Sengaja kasar — hanya untuk membantu siswa
+ * mengenali perangkat mana yang masih masuk; tidak memuat IP/UA mentah.
+ */
+export function describeDevice(userAgent: string | null, mobileApp: boolean): string {
+  const ua = userAgent ?? '';
+  if (mobileApp) {
+    if (/okhttp|android/i.test(ua)) return 'Aplikasi Quizkan (Android)';
+    if (/darwin|cfnetwork|iphone|ipad/i.test(ua)) return 'Aplikasi Quizkan (iOS)';
+    return 'Aplikasi Quizkan';
+  }
+  const browser = /edg\//i.test(ua)
+    ? 'Edge'
+    : /opr\/|opera/i.test(ua)
+      ? 'Opera'
+      : /firefox\//i.test(ua)
+        ? 'Firefox'
+        : /chrome\//i.test(ua)
+          ? 'Chrome'
+          : /safari\//i.test(ua)
+            ? 'Safari'
+            : 'Browser';
+  const os = /windows/i.test(ua)
+    ? 'Windows'
+    : /android/i.test(ua)
+      ? 'Android'
+      : /iphone|ipad|ios/i.test(ua)
+        ? 'iOS'
+        : /mac os/i.test(ua)
+          ? 'macOS'
+          : /linux/i.test(ua)
+            ? 'Linux'
+            : null;
+  return os ? `${browser} di ${os}` : browser;
 }
 
 /** Cabut semua sesi siswa selain yang baru dibuat. */

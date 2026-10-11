@@ -72,7 +72,7 @@ export class ApiError extends Error {
     return new ApiError('PAYLOAD_TOO_LARGE', message);
   }
   /** Login siswa kedua ditolak karena masih ada sesi aktif di perangkat lain. */
-  static sessionActive(details?: { retryAfterSeconds: number }) {
+  static sessionActive(details?: { retryAfterSeconds: number; device?: string; lastActiveAt?: string }) {
     return new ApiError(
       'SESSION_ACTIVE',
       'Akun ini sedang aktif di perangkat lain. Keluar dari perangkat tersebut, tunggu beberapa menit, atau minta guru/admin mereset sesi, lalu coba lagi.',

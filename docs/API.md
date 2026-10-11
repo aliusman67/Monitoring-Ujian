@@ -140,7 +140,9 @@ dan `/api/auth/token`). Guru dan admin tidak berubah.
   // 409
   { "success": false, "error": { "code": "SESSION_ACTIVE",
     "message": "Akun ini sedang aktif di perangkat lain. …",
-    "details": { "retryAfterSeconds": 240 } } }
+    "details": { "retryAfterSeconds": 240,
+      "device": "Chrome di Windows",          // label kasar dari user agent; tanpa IP/UA mentah
+      "lastActiveAt": "2026-10-06T02:12:00.000Z" } } }
   ```
   Pengecualian (dianggap perangkat yang sama): login mobile dengan `deviceId`
   yang sama dengan sesi aktif, atau login web dari browser yang masih membawa
