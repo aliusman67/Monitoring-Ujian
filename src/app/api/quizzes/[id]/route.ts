@@ -60,6 +60,7 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
 
   return ok({
     ...quiz,
+    questionCount: quiz.questions.length,
     questions: quiz.questions.map((question) => ({ ...question, points: Number(question.points) })),
   });
 });

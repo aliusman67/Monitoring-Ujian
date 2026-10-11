@@ -870,6 +870,7 @@ GET — pemilik/admin; detail:
   "targets": [ { "id": 5, "classId": 2, "studentId": null,
                  "class": { "id": 2, "name": "7A" },
                  "student": null } ],
+  "questionCount": 1,
   "questions": [ { "id": 40, "sourceQuestionId": 1, "questionOrder": 1,
                    "type": "multiple_choice", "content": "…", "points": 1 } ] }
 ```
@@ -1098,7 +1099,8 @@ Array kepesertaan (baris dibuat saat publish — tanpa join code):
     "action": "join",     // join | wait | continue | view_result | locked
     "quiz": { "id": 12, "title": "…", "description": null, "status": "scheduled",
               "scheduledStartAt": "…", "scheduledEndAt": "…",
-              "maxViolations": 3, "showResultToStudent": true, "passingScore": 70 } } ]
+              "maxViolations": 3, "showResultToStudent": true, "passingScore": 70,
+              "questionCount": 5 } } ]
 ```
 `action`: `join` (invited), `wait` (joined tapi quiz belum ongoing),
 `continue` (joined saat ongoing / in_progress), `view_result`

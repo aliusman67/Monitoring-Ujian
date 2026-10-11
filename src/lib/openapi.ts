@@ -847,6 +847,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         createdAt: X.created,
         creator: { id: X.guruId, name: 'Budi Santoso' },
         targets: [{ id: 5, classId: X.kelas7A, studentId: null, class: { id: X.kelas7A, name: '7A' }, student: null }],
+        questionCount: 1,
         questions: [{ id: X.qqId, sourceQuestionId: X.soalId, questionOrder: 1, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1 }],
       }), 403: error('FORBIDDEN', 'bukan pemilik') } },
       patch: { tags: ['Quizzes'], summary: 'Simpan wizard — BENTUK BODY PENUH seperti POST (pemilik/ADMIN); ditolak 409 saat ongoing/completed; targets & questions di-replace; bentrok jadwal diverifikasi ulang', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 200: okData('Tersimpan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Quiz disimpan' }), 409: error('CONFLICT') } },
@@ -1010,7 +1011,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           submittedAt: null,
           kickReason: null,
           action: 'join',
-          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70 },
+          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70, questionCount: 5 },
         }]) } },
     },
     '/api/student/participants/{participantId}/join': {

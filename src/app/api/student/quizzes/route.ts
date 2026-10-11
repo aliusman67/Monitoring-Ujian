@@ -48,6 +48,7 @@ export const GET = handle(async (request: Request) => {
           maxViolations: true,
           showResultToStudent: true,
           passingScore: true,
+          _count: { select: { questions: true } },
         },
       },
     },
@@ -55,7 +56,7 @@ export const GET = handle(async (request: Request) => {
   });
 
   return ok(
-    participants.map((participant) => ({
+    participants.map(({ quiz: { _count, ...quiz }, ...participant }) => ({
       participantId: participant.id,
       status: participant.status,
       score: participant.score === null ? null : Number(participant.score),
@@ -63,8 +64,8 @@ export const GET = handle(async (request: Request) => {
       startedAt: participant.startedAt,
       submittedAt: participant.submittedAt,
       kickReason: participant.kickReason,
-      action: actionFor(participant.status, participant.quiz.status),
-      quiz: participant.quiz,
+      action: actionFor(participant.status, quiz.status),
+      quiz: { ...quiz, questionCount: _count.questions },
     })),
   );
 });
