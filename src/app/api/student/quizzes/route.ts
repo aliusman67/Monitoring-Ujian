@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
+import { subjectsByQuiz } from '@/lib/services/subjects';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,6 +55,7 @@ export const GET = handle(async (request: Request) => {
     },
     orderBy: { id: 'desc' },
   });
+  const subjects = await subjectsByQuiz(participants.map((participant) => participant.quiz.id));
 
   return ok(
     participants.map(({ quiz: { _count, ...quiz }, ...participant }) => ({
@@ -65,7 +67,7 @@ export const GET = handle(async (request: Request) => {
       submittedAt: participant.submittedAt,
       kickReason: participant.kickReason,
       action: actionFor(participant.status, quiz.status),
-      quiz: { ...quiz, questionCount: _count.questions },
+      quiz: { ...quiz, questionCount: _count.questions, subjects: subjects.get(quiz.id) ?? [] },
     })),
   );
 });

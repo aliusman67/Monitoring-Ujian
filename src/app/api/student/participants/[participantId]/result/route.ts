@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
 import { assertOwnParticipant } from '@/lib/services/participant';
+import { subjectsByQuiz } from '@/lib/services/subjects';
 
 export const dynamic = 'force-dynamic';
 
@@ -45,6 +46,7 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
   const quizDone = participant.quiz.status === 'completed' || participant.quiz.endedAt !== null;
   const canReview = quizDone && participant.quiz.showResultToStudent;
 
+  const subjects = await subjectsByQuiz([participant.quiz.id]);
   const answers = await prisma.quizAnswer.findMany({
     where: { quizParticipantId: participantId },
     select: {
@@ -81,7 +83,7 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       violationCount: participant.violationCount,
       kickReason: participant.kickReason,
     },
-    quiz: participant.quiz,
+    quiz: { ...participant.quiz, subjects: subjects.get(participant.quiz.id) ?? [] },
     canReview,
     items: answers.map((answer) => ({
       position: answer.position,

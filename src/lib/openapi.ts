@@ -369,6 +369,8 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           createdAt: { type: 'string', format: 'date-time' },
           creator: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
           questionCount: { type: 'integer' },
+          subjectId: { type: 'integer', nullable: true },
+          subject: { type: 'object', nullable: true, description: 'Mata pelajaran (null bila belum diset)', properties: { id: { type: 'integer' }, name: { type: 'string' } } },
         },
       },
       QuestionType: { type: 'string', enum: ['multiple_choice', 'essay'] },
@@ -748,13 +750,16 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
       delete: { tags: ['Master'], summary: 'Keluarkan siswa (ADMIN) — query studentId', parameters: [idPath(), { name: 'studentId', in: 'query', required: true, schema: { type: 'integer' } }], responses: { 200: okData('Dikeluarkan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Siswa dikeluarkan dari kelas' }) } },
     },
 
+    '/api/subjects': {
+      get: { tags: ['Questions'], summary: 'Daftar mata pelajaran (GURU/ADMIN) — data master dari seeder, read-only', responses: { 200: okData('Daftar', { type: 'array', items: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } } }, [{ id: 4, name: 'Matematika' }]), 403: error('FORBIDDEN') } },
+    },
     '/api/question-groups': {
-      get: { tags: ['Questions'], summary: 'Daftar kelompok bank soal (GURU/ADMIN)', parameters: [...paginationParams, { name: 'status', in: 'query', schema: { type: 'string', enum: ['active', 'archived'] } }], responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionGroup' }, [{ id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active', createdAt: X.created, creator: { id: X.guruId, name: 'Budi Santoso' }, questionCount: 15 }], { page: 1, perPage: 20, total: 2, totalPages: 1 }) } },
-      post: { tags: ['Questions'], summary: 'Buat kelompok soal (GURU/ADMIN)', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['title'], properties: { title: { type: 'string', minLength: 3, maxLength: 200 }, description: { type: 'string', maxLength: 2000, nullable: true } } } } } }, responses: { 201: created('Terkirim', { type: 'object' }, { id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active' }) } },
+      get: { tags: ['Questions'], summary: 'Daftar kelompok bank soal (GURU/ADMIN)', parameters: [...paginationParams, { name: 'status', in: 'query', schema: { type: 'string', enum: ['active', 'archived'] } }], responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionGroup' }, [{ id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active', createdAt: X.created, creator: { id: X.guruId, name: 'Budi Santoso' }, questionCount: 15, subjectId: 4, subject: { id: 4, name: 'Matematika' } }], { page: 1, perPage: 20, total: 2, totalPages: 1 }) } },
+      post: { tags: ['Questions'], summary: 'Buat kelompok soal (GURU/ADMIN)', requestBody: { required: true, content: { 'application/json': { schema: { type: 'object', required: ['title'], properties: { title: { type: 'string', minLength: 3, maxLength: 200 }, description: { type: 'string', maxLength: 2000, nullable: true }, subjectId: { type: 'integer', nullable: true, description: 'ID mata pelajaran (GET /api/subjects); 422 bila tidak ada' } } } } } }, responses: { 201: created('Terkirim', { type: 'object' }, { id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active' }) } },
     },
     '/api/question-groups/{id}': {
-      get: { tags: ['Questions'], summary: 'Detail kelompok soal (GURU/ADMIN)', parameters: [idPath('ID kelompok')], responses: { 200: okData('Detail', { $ref: '#/components/schemas/QuestionGroup' }, { id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active', createdAt: X.created, creator: { id: X.guruId, name: 'Budi Santoso' }, questionCount: 15 }), 404: error('NOT_FOUND') } },
-      patch: { tags: ['Questions'], summary: 'Ubah judul/deskripsi/status (pemilik/ADMIN)', parameters: [idPath()], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { title: { type: 'string' }, description: { type: 'string', nullable: true }, status: { type: 'string', enum: ['active', 'archived'] } } } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }, { id: X.groupId, title: 'Matematika Bab 1', description: null, status: 'archived' }) } },
+      get: { tags: ['Questions'], summary: 'Detail kelompok soal (GURU/ADMIN)', parameters: [idPath('ID kelompok')], responses: { 200: okData('Detail', { $ref: '#/components/schemas/QuestionGroup' }, { id: X.groupId, title: 'Matematika Bab 1 — Bilangan', description: null, status: 'active', createdAt: X.created, creator: { id: X.guruId, name: 'Budi Santoso' }, questionCount: 15, subjectId: 4, subject: { id: 4, name: 'Matematika' } }), 404: error('NOT_FOUND') } },
+      patch: { tags: ['Questions'], summary: 'Ubah judul/deskripsi/status/mapel (pemilik/ADMIN)', parameters: [idPath()], requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { title: { type: 'string' }, description: { type: 'string', nullable: true }, subjectId: { type: 'integer', nullable: true }, status: { type: 'string', enum: ['active', 'archived'] } } } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }, { id: X.groupId, title: 'Matematika Bab 1', description: null, status: 'archived' }) } },
       delete: { tags: ['Questions'], summary: 'Hapus kelompok KOSONG (pemilik/ADMIN) — 409 bila masih berisi soal (arsipkan via status)', parameters: [idPath()], responses: { 204: { description: 'Terhapus' }, 409: error('CONFLICT', 'kelompok masih berisi soal') } },
     },
 
@@ -848,6 +853,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         creator: { id: X.guruId, name: 'Budi Santoso' },
         targets: [{ id: 5, classId: X.kelas7A, studentId: null, class: { id: X.kelas7A, name: '7A' }, student: null }],
         questionCount: 1,
+        subjects: [{ id: 4, name: 'Matematika' }],
         questions: [{ id: X.qqId, sourceQuestionId: X.soalId, questionOrder: 1, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1 }],
       }), 403: error('FORBIDDEN', 'bukan pemilik') } },
       patch: { tags: ['Quizzes'], summary: 'Simpan wizard — BENTUK BODY PENUH seperti POST (pemilik/ADMIN); ditolak 409 saat ongoing/completed; targets & questions di-replace; bentrok jadwal diverifikasi ulang', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 200: okData('Tersimpan', { type: 'object', properties: { message: { type: 'string' } } }, { message: 'Quiz disimpan' }), 409: error('CONFLICT') } },
@@ -1011,7 +1017,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           submittedAt: null,
           kickReason: null,
           action: 'join',
-          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70, questionCount: 5 },
+          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70, questionCount: 5, subjects: [{ id: 4, name: 'Matematika' }] },
         }]) } },
     },
     '/api/student/participants/{participantId}/join': {
@@ -1124,7 +1130,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
             },
           }, {
             participant: { id: X.pesertaId, status: 'submitted', score: 86.67, isPassed: true, submittedAt: X.end, violationCount: 2, kickReason: null },
-            quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'completed', endedAt: X.end, scheduledEndAt: X.end, passingScore: 70, showResultToStudent: true },
+            quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'completed', endedAt: X.end, scheduledEndAt: X.end, passingScore: 70, showResultToStudent: true, subjects: [{ id: 4, name: 'Matematika' }] },
             canReview: true,
             items: [{ position: 1, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1, selectedOptionLabel: 'B', answerText: null, isCorrect: true, pointsAwarded: 1, review: { explanation: '15 + 27 = 42', options: [{ optionLabel: 'A', optionText: '32', isCorrect: false }, { optionLabel: 'B', optionText: '42', isCorrect: true }] } }],
           }),

@@ -4,6 +4,7 @@ import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { updateQuizSchema } from '@/lib/validators/quiz';
 import { findScheduleConflicts } from '@/lib/services/quiz-schedule';
 import { writeAudit } from '@/lib/audit';
+import { subjectsByQuiz } from '@/lib/services/subjects';
 
 export const dynamic = 'force-dynamic';
 
@@ -57,10 +58,12 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
   });
   if (!quiz) throw ApiError.notFound();
   assertOwnerOrAdmin(auth, quiz.creator.id);
+  const subjects = await subjectsByQuiz([quiz.id]);
 
   return ok({
     ...quiz,
     questionCount: quiz.questions.length,
+    subjects: subjects.get(quiz.id) ?? [],
     questions: quiz.questions.map((question) => ({ ...question, points: Number(question.points) })),
   });
 });

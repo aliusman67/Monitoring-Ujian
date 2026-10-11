@@ -283,20 +283,37 @@ model StudentClass {
 // Bank soal
 // ----------------------------------------------------------------------------
 
+/// Mata pelajaran (master data; diisi lewat seeder). Dipakai sebagai label
+/// kelompok soal dan diturunkan ke quiz lewat snapshot soal.
+model Subject {
+  id   Int    @id @default(autoincrement())
+  name String @unique @db.VarChar(100)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  questionGroups QuestionGroup[]
+
+  @@map("subjects")
+}
+
 model QuestionGroup {
   id          Int            @id @default(autoincrement())
   title       String         @db.VarChar(200)
   description String?        @db.Text
   status      QuestionStatus @default(active)
   createdBy   Int            @map("created_by")
+  /// Mata pelajaran (opsional; kelompok lama tetap NULL)
+  subjectId   Int?           @map("subject_id")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   creator   User       @relation("QuestionGroupCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  subject   Subject?   @relation(fields: [subjectId], references: [id], onDelete: SetNull)
   questions Question[]
 
   @@index([status])
   @@index([createdBy])
+  @@index([subjectId])
   @@map("question_groups")
 }
 

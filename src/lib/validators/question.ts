@@ -12,6 +12,8 @@ export const optionInputSchema = z.object({
 export const createQuestionGroupSchema = z.object({
   title: z.string().trim().min(3, 'Judul minimal 3 karakter').max(200),
   description: z.string().trim().max(2000).optional().nullable(),
+  /** Mata pelajaran (opsional; null = lepas dari mapel). */
+  subjectId: idSchema.optional().nullable(),
 });
 
 export const updateQuestionGroupSchema = createQuestionGroupSchema

@@ -166,16 +166,20 @@ Parameter daftar yang berlaku umum: `page`, `perPage` (maks 100), `search`,
 | GET | `/api/classes/{id}/students` | GURU/ADMIN | Roster kelas (dipakai wizard quiz saat memilih siswa individu). |
 | POST / DELETE | `/api/classes/{id}/students` | ADMIN | Daftarkan `{ studentIds: number[], replaceExisting? }` (id = id tabel `siswa`; default `replaceExisting=true` memindah dari kelas lain di tahun ajaran sama), keluarkan via `?studentId=`. |
 
-Mata pelajaran (`/api/subjects`) dan `classrooms` **tidak ada lagi** —
-digantikan `classes` (per tahun ajaran) dan kelompok bank soal
-`question-groups`.
+`classrooms` **tidak ada lagi** — digantikan `classes` (per tahun ajaran).
+Mata pelajaran kembali sebagai master data **read-only** `GET /api/subjects`
+(diisi seeder) yang menempel pada kelompok soal lewat `question_groups.subject_id`
+(nullable). Quiz tidak menyimpan mapel sendiri: field `subjects` pada respons
+quiz diturunkan dari snapshot soal → soal bank → kelompok → mapel (daftar unik,
+kosong bila tidak ada; soal bank yang sudah dihapus tidak berkontribusi).
 
 ## Bank soal
 
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
-| GET / POST | `/api/question-groups` | GURU/ADMIN | Daftar & buat kelompok soal. |
-| GET / PATCH / DELETE | `/api/question-groups/{id}` | GURU/ADMIN (modify: pemilik/admin) | Detail, ubah `{ title?, description?, status? }`, hapus (409 bila masih berisi soal — arsipkan via `status: "archived"`). |
+| GET | `/api/subjects` | GURU/ADMIN | Daftar mata pelajaran `[{ id, name }]` (master dari seeder, read-only). |
+| GET / POST | `/api/question-groups` | GURU/ADMIN | Daftar & buat kelompok soal (`subjectId` opsional). |
+| GET / PATCH / DELETE | `/api/question-groups/{id}` | GURU/ADMIN (modify: pemilik/admin) | Detail, ubah `{ title?, description?, status?, subjectId? }`, hapus (409 bila masih berisi soal — arsipkan via `status: "archived"`). |
 | GET | `/api/questions` | GURU/ADMIN | Daftar + pencarian isi soal, filter `groupId`, `type`. |
 | POST | `/api/questions` | GURU/ADMIN | Buat soal beserta opsinya. |
 | GET | `/api/questions/{id}` | GURU/ADMIN | Detail soal termasuk kunci jawaban. |
@@ -799,10 +803,12 @@ ajaran yang sama sebelum didaftarkan.
 // list item
 { "id": 1, "title": "Matematika Bab 1 — Bilangan", "description": null,
   "status": "active", "createdAt": "…",
-  "creator": { "id": 3, "name": "Budi Santoso" }, "questionCount": 15 }
-// POST { "title": "…", "description": "…" } → 201 { id, title, description, status }
+  "creator": { "id": 3, "name": "Budi Santoso" }, "questionCount": 15,
+  "subjectId": 4, "subject": { "id": 4, "name": "Matematika" } }   // subject null bila belum diset
+// POST { "title": "…", "description": "…", "subjectId": 4 } → 201 { id, title, description, status, subjectId, subject }
 ```
-PATCH `{ title?, description?, status? (active|archived) }`. DELETE hanya untuk
+PATCH `{ title?, description?, status? (active|archived), subjectId? (null = lepas) }`.
+`subjectId` yang tidak ada → `422 UNPROCESSABLE`. DELETE hanya untuk
 kelompok kosong — `409` bila masih berisi soal (arsipkan saja via `status`).
 
 ### GET /api/questions — GURU/ADMIN
@@ -871,6 +877,7 @@ GET — pemilik/admin; detail:
                  "class": { "id": 2, "name": "7A" },
                  "student": null } ],
   "questionCount": 1,
+  "subjects": [ { "id": 4, "name": "Matematika" } ],
   "questions": [ { "id": 40, "sourceQuestionId": 1, "questionOrder": 1,
                    "type": "multiple_choice", "content": "…", "points": 1 } ] }
 ```
@@ -1100,7 +1107,8 @@ Array kepesertaan (baris dibuat saat publish — tanpa join code):
     "quiz": { "id": 12, "title": "…", "description": null, "status": "scheduled",
               "scheduledStartAt": "…", "scheduledEndAt": "…",
               "maxViolations": 3, "showResultToStudent": true, "passingScore": 70,
-              "questionCount": 5 } } ]
+              "questionCount": 5,
+              "subjects": [ { "id": 4, "name": "Matematika" } ] } } ]
 ```
 `action`: `join` (invited), `wait` (joined tapi quiz belum ongoing),
 `continue` (joined saat ongoing / in_progress), `view_result`
@@ -1197,7 +1205,8 @@ Gerbang: pembahasan + kunci (`review`) hanya keluar bila quiz sudah selesai
                    "violationCount": 2, "kickReason": null },
   "quiz": { "id": 12, "title": "…", "status": "completed", "endedAt": "…",
             "scheduledEndAt": "…", "passingScore": 70,
-            "showResultToStudent": true },
+            "showResultToStudent": true,
+            "subjects": [ { "id": 4, "name": "Matematika" } ] },
   "canReview": true,
   "items": [ { "position": 1, "type": "multiple_choice", "content": "…",
                "points": 1, "selectedOptionLabel": "B", "answerText": null,
