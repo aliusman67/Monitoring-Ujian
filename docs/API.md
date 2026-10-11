@@ -358,6 +358,7 @@ sheet sebagai tabel (generator PDF minimal tanpa dependensi,
 |---|---|---|---|
 | GET | `/api/student/quizzes` | SISWA | Daftar kepesertaan quiz miliknya beserta `action` yang disarankan. |
 | POST | `/api/student/participants/{id}/join` | SISWA | Masuk ruang tunggu (`invited` → `joined`). |
+| GET | `/api/student/participants/{id}/waiting-room` | SISWA | Ruang tunggu sisi siswa: info quiz + daftar peserta (nama & sudah bergabung saja). |
 | POST | `/api/student/participants/{id}/start` | SISWA | Mulai mengerjakan (`joined` → `in_progress`, baris jawaban dibuat). |
 | GET | `/api/student/participants/{id}/questions` | SISWA | Ambil soal (tanpa kunci jawaban). |
 | POST | `/api/student/participants/{id}/answers` | SISWA | Autosave jawaban, mendukung batch. |
@@ -1158,6 +1159,19 @@ Tanpa body (atau `{}`). `invited` → `joined`, merekam `joinedAt` + IP/UA.
 Respons `{ "id": 501, "status": "joined", "joinedAt": "…" }`.
 Quiz `completed|cancelled` → `409 "Ujian ini sudah berakhir"`; sudah bergabung →
 `409`. Peserta milik siswa lain → `404`.
+
+### GET /api/student/participants/{participantId}/waiting-room — SISWA (milik sendiri; polling)
+```jsonc
+{ "quiz": { "id": 12, "title": "…", "status": "scheduled",
+            "scheduledStartAt": "…", "scheduledEndAt": "…" },
+  "counts": { "joined": 10, "total": 30 },
+  "participants": [ { "name": "Andi Pratama", "joined": true },
+                    { "name": "Bella Wijaya", "joined": false } ] }   // urut nama
+```
+Hanya pemilik `participantId` (404 selain itu), hanya peserta quiz yang sama.
+Sengaja minimal — tanpa id, NIS, kelas, status detail, atau data pribadi lain.
+`joined` = pernah bergabung (`joinedAt` terisi). Deteksi guru menekan Start
+tetap lewat polling `GET /api/student/quizzes` sampai `action: "continue"`.
 
 ### POST /api/student/participants/{participantId}/start — SISWA
 Memulai attempt: quiz harus `ongoing` (`422` "Ujian belum dimulai oleh

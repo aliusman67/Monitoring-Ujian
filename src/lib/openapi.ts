@@ -1024,6 +1024,21 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70, questionCount: 5, subjects: [{ id: 4, name: 'Matematika' }], academicYear: { id: 1, name: '2025/2026' } },
         }]) } },
     },
+    '/api/student/participants/{participantId}/waiting-room': {
+      get: {
+        tags: ['Student'],
+        summary: 'Ruang tunggu sisi siswa (SISWA, milik sendiri; polling) — hanya nama & status bergabung peserta quiz yang sama. Deteksi Start: polling GET /api/student/quizzes sampai action=continue',
+        parameters: [participantPath],
+        responses: {
+          200: okData('Ruang tunggu', { type: 'object', properties: { quiz: { type: 'object' }, counts: { type: 'object', properties: { joined: { type: 'integer' }, total: { type: 'integer' } } }, participants: { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, joined: { type: 'boolean' } } } } } }, {
+            quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end },
+            counts: { joined: 1, total: 2 },
+            participants: [{ name: 'Andi Pratama', joined: true }, { name: 'Bella Wijaya', joined: false }],
+          }),
+          404: error('NOT_FOUND', 'peserta bukan milik siswa ini'),
+        },
+      },
+    },
     '/api/student/participants/{participantId}/join': {
       post: {
         tags: ['Student'],
