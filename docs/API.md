@@ -1212,6 +1212,11 @@ Endpoint ini sekaligus sumber **riwayat** siswa: filter item selesai
 `continue` (joined saat ongoing / in_progress), `view_result`
 (submitted/timed_out), `locked` (kicked/terminated/absent).
 
+**Kerahasiaan skor (berlaku di daftar ini, `/submit`, dan `/result`):** `score`
+siswa bernilai `null` sampai quiz selesai (`completed`/`endedAt` terisi) **dan**
+guru mengizinkan (`showResultToStudent`) — aturan yang sama dengan `canReview`.
+Monitor/hasil guru tidak terpengaruh.
+
 ### POST /api/student/participants/{participantId}/join — SISWA
 Tanpa body (atau `{}`). `invited` → `joined`, merekam `joinedAt` + IP/UA.
 Respons `{ "id": 501, "status": "joined", "joinedAt": "…" }`.
@@ -1303,7 +1308,7 @@ respons membawa status final.
 { "answers": [ { "quizQuestionId": 42, "answerText": "…" } ] }
 // respons
 { "status": "submitted",     // "timed_out" bila dikirim setelah jendela lewat
-  "score": 86.67,            // null selama esai belum dinilai
+  "score": null,             // null selama quiz belum selesai/tidak diizinkan, atau esai belum dinilai
   "submittedAt": "…" }
 ```
 Sudah `submitted|timed_out` → `409`; status lain selain `in_progress` → `409`.
@@ -1334,7 +1339,8 @@ Gerbang: pembahasan + kunci (`review`) hanya keluar bila quiz sudah selesai
 ```
 Saat `canReview: false`, `review`, `isCorrect`, dan `pointsAwarded` per item
 bernilai `null` — soal dan jawaban siswa tetap tampil, tetapi benar/salah,
-poin per soal, kunci, dan pembahasan belum dibuka. `score`/`isPassed` `null`
+poin per soal, kunci, dan pembahasan belum dibuka; `participant.score` dan
+`isPassed` juga `null`. Saat `canReview: true`, `score`/`isPassed` `null`
 artinya penilaian belum final (esai menunggu grading).
 
 ## Event SSE

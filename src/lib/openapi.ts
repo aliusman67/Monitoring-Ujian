@@ -1139,12 +1139,12 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     '/api/student/participants/{participantId}/submit': {
       post: {
         tags: ['Student'],
-        summary: 'Kumpulkan (SISWA) — jawaban terakhir opsional disimpan dulu; telat dari jendela ⇒ status timed_out; skor null selama ada esai belum dinilai',
+        summary: 'Kumpulkan (SISWA) — jawaban terakhir opsional disimpan dulu; telat dari jendela ⇒ status timed_out; skor null sampai quiz selesai & showResultToStudent (atau esai belum dinilai)',
         parameters: [participantPath],
         requestBody: { content: { 'application/json': { schema: { type: 'object', properties: { answers: { type: 'array', maxItems: 200, items: { $ref: '#/components/schemas/StudentAnswerItem' } } } } } } },
         responses: { 200: okData('Ter-submit', { type: 'object', properties: { status: { type: 'string', enum: ['submitted', 'timed_out'] }, score: { type: 'number', nullable: true }, submittedAt: { type: 'string', format: 'date-time' } } }, {
           status: 'submitted',
-          score: 86.67,
+          score: null,
           submittedAt: X.end,
         }), 409: error('CONFLICT', 'sudah terkumpul / bukan in_progress') },
       },

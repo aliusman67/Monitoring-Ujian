@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
+import { studentCanSeeResult } from '@/lib/services/participant';
 import { subjectsByQuiz } from '@/lib/services/subjects';
 
 export const dynamic = 'force-dynamic';
@@ -47,6 +48,7 @@ export const GET = handle(async (request: Request) => {
           status: true,
           scheduledStartAt: true,
           scheduledEndAt: true,
+          endedAt: true,
           maxViolations: true,
           showResultToStudent: true,
           passingScore: true,
@@ -64,7 +66,8 @@ export const GET = handle(async (request: Request) => {
     participants.map(({ quiz: { _count, ...quiz }, ...participant }) => ({
       participantId: participant.id,
       status: participant.status,
-      score: participant.score === null ? null : Number(participant.score),
+      // Skor hanya dibuka bila quiz selesai & guru mengizinkan.
+      score: studentCanSeeResult(quiz) && participant.score !== null ? Number(participant.score) : null,
       joinedAt: participant.joinedAt,
       startedAt: participant.startedAt,
       submittedAt: participant.submittedAt,

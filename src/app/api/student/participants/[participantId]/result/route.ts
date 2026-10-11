@@ -1,7 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
-import { assertOwnParticipant } from '@/lib/services/participant';
+import { assertOwnParticipant, studentCanSeeResult } from '@/lib/services/participant';
 import { subjectsByQuiz } from '@/lib/services/subjects';
 
 export const dynamic = 'force-dynamic';
@@ -43,8 +43,9 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
     },
   });
 
-  const quizDone = participant.quiz.status === 'completed' || participant.quiz.endedAt !== null;
-  const canReview = quizDone && participant.quiz.showResultToStudent;
+  const canReview = studentCanSeeResult(participant.quiz);
+  // Skor ikut dikunci bersama kunci jawaban (tidak bocor selama ujian).
+  const score = canReview && participant.score !== null ? Number(participant.score) : null;
 
   const subjects = await subjectsByQuiz([participant.quiz.id]);
   const answers = await prisma.quizAnswer.findMany({
@@ -76,9 +77,8 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
     participant: {
       id: participant.id,
       status: participant.status,
-      score: participant.score === null ? null : Number(participant.score),
-      isPassed:
-        participant.score === null ? null : Number(participant.score) >= participant.quiz.passingScore,
+      score,
+      isPassed: score === null ? null : score >= participant.quiz.passingScore,
       submittedAt: participant.submittedAt,
       violationCount: participant.violationCount,
       kickReason: participant.kickReason,
