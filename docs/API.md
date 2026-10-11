@@ -388,6 +388,29 @@ lalu `join` → tunggu Start guru → `start` → kerjakan.
    jam server (deadline = `scheduledEndAt` quiz, bukan durasi individual).
 8. `POST .../submit` untuk mengumpulkan; `GET .../result` untuk melihat hasil.
 
+### Durasi & sumber waktu
+
+Tidak ada field durasi. Klien menampilkan:
+
+- **Sebelum quiz dimulai** (detail/ruang tunggu): *estimasi* durasi =
+  `quiz.scheduledEndAt − quiz.scheduledStartAt`.
+- **Selama ujian**: hanya `remainingSeconds` dari heartbeat (jam server).
+  Jangan menghitung mundur dari durasi lokal; antar-heartbeat cukup
+  interpolasi lokal lalu koreksi pada heartbeat berikutnya.
+
+Semantik kolom (terverifikasi di kode):
+
+- `quizzes.started_at` = saat guru menekan Start
+  (`POST /api/quizzes/{id}/start`).
+- `quiz_participants.started_at` = saat attempt peserta dimulai (batch saat
+  guru Start, atau `POST .../participants/{id}/start` bagi yang menyusul).
+- `remainingSeconds = scheduledEndAt − now` — **tidak** bergantung pada
+  `started_at`.
+
+**Risiko:** bila guru memulai terlambat (atau siswa menyusul), waktu efektif
+siswa memendek karena deadline tetap `scheduledEndAt`. Sebaliknya Start
+sebelum `scheduledStartAt` diizinkan dan memperpanjang waktu efektif.
+
 ### Format pelanggaran
 
 Body **selalu batch** (`{ "violations": [...] }`, 1-50 item, body ≤ 128 KB).
