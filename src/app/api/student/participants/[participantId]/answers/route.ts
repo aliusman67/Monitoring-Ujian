@@ -23,7 +23,9 @@ const saveSchema = z.object({
 /**
  * POST /api/student/participants/{participantId}/answers - autosave jawaban.
  * Hanya UPDATE baris yang sudah ada; skor berjalan dihitung ulang agar live
- * monitoring dapat menampilkannya.
+ * monitoring guru dapat menampilkannya, tetapi TIDAK dikembalikan ke siswa:
+ * selama ujian respons hanya mengonfirmasi penyimpanan (tanpa skor,
+ * benar/salah, maupun kunci) agar siswa tidak bisa menebak jawaban benar.
  */
 export const POST = handle(async (request: Request, context: { params: Promise<{ participantId: string }> }) => {
   const auth = await requireStudent(request);
@@ -46,9 +48,19 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
 
   const result = await prisma.$transaction(async (tx) => {
     const saved = await saveAnswers(tx, { participantId, items: body.answers });
-    const score = await recomputeParticipantScore(tx, participantId);
-    return { ...saved, score };
+    await recomputeParticipantScore(tx, participantId);
+    const answeredCount = await tx.quizAnswer.count({
+      where: {
+        quizParticipantId: participantId,
+        OR: [{ selectedOptionId: { not: null } }, { answerText: { not: null } }],
+      },
+    });
+    return { ...saved, answeredCount };
   });
 
-  return ok(result);
+  const remainingSeconds = Math.max(
+    0,
+    Math.floor((participant.quiz.scheduledEndAt.getTime() - Date.now()) / 1000),
+  );
+  return ok({ ...result, remainingSeconds });
 });

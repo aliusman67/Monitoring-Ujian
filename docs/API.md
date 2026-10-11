@@ -1265,9 +1265,13 @@ Satu atau banyak (≤ 200); hanya meng-UPDATE baris jawaban yang sudah dibuat sa
                { "quizQuestionId": 42, "answerText": "Jawaban esai…" } ] }
 // respons
 { "saved": 2, "rejected": 0,     // rejected = quizQuestionId tak dikenal
-  "score": 60.0 }                // skor berjalan setelah recompute
+  "answeredCount": 10,           // soal terjawab pada attempt ini
+  "remainingSeconds": 1799 }     // sisa waktu menurut jam server
 ```
-Penilaian server-side: MC dinilai seketika dari snapshot opsi; esai disimpan
+Respons **hanya mengonfirmasi penyimpanan** — tidak ada skor, benar/salah,
+maupun kunci selama ujian (field `score` lama dihapus; satu-satunya konsumen
+web tidak membacanya). Penilaian server-side: MC dinilai seketika dari snapshot
+opsi dan skor berjalan tetap dihitung untuk monitor guru; esai disimpan
 mentah (`isCorrect/pointsAwarded` tetap NULL sampai grading). Ditolak `409`
 bila status bukan `in_progress` atau quiz sudah selesai/jendela lewat.
 
