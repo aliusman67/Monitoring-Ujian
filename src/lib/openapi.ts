@@ -1037,7 +1037,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           kickReason: null,
           violationCount: 0,
           action: 'join',
-          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70, questionCount: 5, subjects: [{ id: 4, name: 'Matematika' }], academicYear: { id: 1, name: '2025/2026' } },
+          quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70, questionCount: 5, totalPoints: 100, teacherName: 'Siti Rahmawati', subjects: [{ id: 4, name: 'Matematika' }], academicYear: { id: 1, name: '2025/2026' } },
         }]) } },
     },
     '/api/student/participants/{participantId}/waiting-room': {

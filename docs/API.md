@@ -1203,6 +1203,8 @@ Array kepesertaan (baris dibuat saat publish — tanpa join code):
               "scheduledStartAt": "…", "scheduledEndAt": "…",
               "maxViolations": 3, "showResultToStudent": true, "passingScore": 70,
               "questionCount": 5,
+              "totalPoints": 100,                    // jumlah bobot poin soal
+              "teacherName": "Siti Rahmawati",       // pembuat quiz
               "subjects": [ { "id": 4, "name": "Matematika" } ],
               "academicYear": { "id": 1, "name": "2025/2026" } } } ]   // periode; null bila tak terkait
 ```

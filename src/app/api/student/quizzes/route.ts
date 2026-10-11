@@ -54,16 +54,22 @@ export const GET = handle(async (request: Request) => {
           passingScore: true,
           // Periode riwayat (tahun ajaran saat quiz dibuat)
           academicYear: { select: { id: true, name: true } },
+          creator: { select: { name: true } },
           _count: { select: { questions: true } },
         },
       },
     },
     orderBy: { id: 'desc' },
   });
-  const subjects = await subjectsByQuiz(participants.map((participant) => participant.quiz.id));
+  const quizIds = participants.map((participant) => participant.quiz.id);
+  const [subjects, pointSums] = await Promise.all([
+    subjectsByQuiz(quizIds),
+    prisma.quizQuestion.groupBy({ by: ['quizId'], where: { quizId: { in: quizIds } }, _sum: { points: true } }),
+  ]);
+  const totalPointsBy = new Map(pointSums.map((row) => [row.quizId, Number(row._sum.points ?? 0)]));
 
   return ok(
-    participants.map(({ quiz: { _count, ...quiz }, ...participant }) => ({
+    participants.map(({ quiz: { _count, creator, ...quiz }, ...participant }) => ({
       participantId: participant.id,
       status: participant.status,
       // Skor hanya dibuka bila quiz selesai & guru mengizinkan.
@@ -74,7 +80,13 @@ export const GET = handle(async (request: Request) => {
       kickReason: participant.kickReason,
       violationCount: participant.violationCount,
       action: actionFor(participant.status, quiz.status),
-      quiz: { ...quiz, questionCount: _count.questions, subjects: subjects.get(quiz.id) ?? [] },
+      quiz: {
+        ...quiz,
+        questionCount: _count.questions,
+        totalPoints: totalPointsBy.get(quiz.id) ?? 0,
+        teacherName: creator.name,
+        subjects: subjects.get(quiz.id) ?? [],
+      },
     })),
   );
 });
