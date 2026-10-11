@@ -6,9 +6,13 @@ import { assertOwnParticipant, finalizeParticipant } from '@/lib/services/partic
 import { loadViolationTypes } from '@/lib/violations';
 import { publish } from '@/lib/services/event-bus';
 import { writeAudit } from '@/lib/audit';
+import { env } from '@/lib/env';
 import { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
+
+/** Kode keluar aplikasi (mobile) yang divalidasi terhadap toleransi. */
+const APP_BACKGROUND = 'APP_BACKGROUND';
 
 const metadataSchema = z
   .record(z.union([z.string(), z.number(), z.boolean(), z.null()]))
@@ -71,7 +75,19 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
   const now = new Date();
   const earliest = participant.startedAt ?? participant.joinedAt ?? now;
 
-  const rows = body.violations.map((item) => {
+  // Keluar aplikasi singkat (di bawah toleransi) bukan pelanggaran: server yang
+  // memutuskan, bukan klien. Event tanpa durationMs tetap dicatat (perilaku lama).
+  const toleranceMs = env.appExitToleranceMs;
+  const counted = body.violations.filter(
+    (item) =>
+      !(item.typeCode === APP_BACKGROUND && item.durationMs !== undefined && item.durationMs < toleranceMs),
+  );
+  const ignored = body.violations.length - counted.length;
+  if (counted.length === 0) {
+    return ok({ recorded: 0, ignored, violationCount: participant.violationCount, terminated: false });
+  }
+
+  const rows = counted.map((item) => {
     const occurredAt = item.occurredAt && item.occurredAt > earliest && item.occurredAt <= now
       ? item.occurredAt
       : now;
@@ -124,7 +140,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     return { recorded: created.count, violationCount: updated.violationCount, terminated };
   });
 
-  for (const item of body.violations.slice(0, 5)) {
+  for (const item of counted.slice(0, 5)) {
     publish(participant.quizId, 'violation.recorded', {
       quizId: participant.quizId,
       participantId,
@@ -154,5 +170,10 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     });
   }
 
-  return ok({ recorded: result.recorded, violationCount: result.violationCount, terminated: result.terminated });
+  return ok({
+    recorded: result.recorded,
+    ignored,
+    violationCount: result.violationCount,
+    terminated: result.terminated,
+  });
 });

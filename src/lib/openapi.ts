@@ -1126,7 +1126,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           web: { summary: 'Web: pindah tab', value: { violations: [{ typeCode: 'TAB_SWITCH', clientEventId: 'dev1-20261006-0001', durationMs: 4200 }] } },
           mobile: { summary: 'Mobile: siswa pindah aplikasi', value: { violations: [{ typeCode: 'APP_BACKGROUND', clientEventId: 'dev1-20261006-0002', metadata: { platform: 'android', model: 'SM-A032F', osVersion: 'Android 13' } }] } },
         } } } },
-        responses: { 200: okData('Rekor + auto-terminate', { type: 'object', properties: { recorded: { type: 'integer', description: '0 bila semua clientEventId duplikat' }, violationCount: { type: 'integer' }, terminated: { type: 'boolean' } } }, {
+        responses: { 200: okData('Rekor + auto-terminate (keluar aplikasi < toleransi diabaikan)', { type: 'object', properties: { recorded: { type: 'integer', description: '0 bila semua clientEventId duplikat' }, ignored: { type: 'integer', description: 'APP_BACKGROUND dengan durationMs < APP_EXIT_TOLERANCE_MS (default 2000) — diabaikan server' }, violationCount: { type: 'integer' }, terminated: { type: 'boolean' } } }, {
           recorded: 1,
           violationCount: 3,
           terminated: true,

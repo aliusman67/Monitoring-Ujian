@@ -1286,11 +1286,19 @@ Batch `{ "violations": [ … ] }` (1-50, body ≤ 128 KB); lihat bagian
 ```jsonc
 // respons
 { "recorded": 1,          // duplikat clientEventId => 0, tanpa error
+  "ignored": 0,           // event APP_BACKGROUND di bawah toleransi (tidak dicatat/dihitung)
   "violationCount": 3,
   "terminated": true }    // => status peserta "terminated", kirim SSE participant.terminated
 ```
 Status selain `joined|in_progress` → `409`; `typeCode` tak dikenal → `422`
 dengan `details.typeCode`.
+
+**Toleransi keluar aplikasi (server):** event `APP_BACKGROUND` yang membawa
+`durationMs` < `APP_EXIT_TOLERANCE_MS` (default 2000) diabaikan — tidak
+dicatat, tidak menambah hitungan, dilaporkan di `ignored`. Klien mobile mengirim
+jeda apa adanya (termasuk jeda setelah aplikasi ditutup paksa) dan server yang
+memutuskan. Event tanpa `durationMs` tetap dicatat seperti sebelumnya.
+Idempotensi memakai `clientEventId` (sudah didukung; tidak perlu kunci baru).
 
 ### POST /api/student/participants/{participantId}/heartbeat — SISWA
 Tanpa body.
