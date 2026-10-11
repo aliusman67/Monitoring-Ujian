@@ -49,6 +49,8 @@ export const GET = handle(async (request: Request) => {
           maxViolations: true,
           showResultToStudent: true,
           passingScore: true,
+          // Periode riwayat (tahun ajaran saat quiz dibuat)
+          academicYear: { select: { id: true, name: true } },
           _count: { select: { questions: true } },
         },
       },

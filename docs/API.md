@@ -1142,8 +1142,13 @@ Array kepesertaan (baris dibuat saat publish — tanpa join code):
               "scheduledStartAt": "…", "scheduledEndAt": "…",
               "maxViolations": 3, "showResultToStudent": true, "passingScore": 70,
               "questionCount": 5,
-              "subjects": [ { "id": 4, "name": "Matematika" } ] } } ]
+              "subjects": [ { "id": 4, "name": "Matematika" } ],
+              "academicYear": { "id": 1, "name": "2025/2026" } } } ]   // periode; null bila tak terkait
 ```
+Endpoint ini sekaligus sumber **riwayat** siswa: filter item selesai
+(`action: "view_result"`/`"locked"`) dan kelompokkan per periode
+`quiz.academicYear`. Rata-rata nilai dihitung di klien dari `score` (abaikan
+`null` = belum dinilai).
 `action`: `join` (invited), `wait` (joined tapi quiz belum ongoing),
 `continue` (joined saat ongoing / in_progress), `view_result`
 (submitted/timed_out), `locked` (kicked/terminated/absent).
