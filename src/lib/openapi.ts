@@ -1152,7 +1152,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     '/api/student/participants/{participantId}/result': {
       get: {
         tags: ['Student'],
-        summary: 'Hasil milik siswa — review (kunci + pembahasan) hanya keluar bila quiz selesai DAN showResultToStudent (canReview); skor null menunggu grading esai',
+        summary: 'Hasil milik siswa — review (kunci + pembahasan) serta isCorrect/pointsAwarded per soal hanya keluar bila quiz selesai DAN showResultToStudent (canReview); skor null menunggu grading esai',
         parameters: [participantPath],
         responses: {
           200: okData('Hasil + items', {

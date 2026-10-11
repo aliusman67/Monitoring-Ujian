@@ -1328,8 +1328,9 @@ Gerbang: pembahasan + kunci (`review`) hanya keluar bila quiz sudah selesai
                                         { "optionLabel": "B", "optionText": "42",
                                           "isCorrect": true } ] } } ] }
 ```
-Saat `canReview: false`, `review` per item `null` — soal dan jawaban siswa
-tetap tampil, tetapi kunci & pembahasan belum dibuka. `score`/`isPassed` `null`
+Saat `canReview: false`, `review`, `isCorrect`, dan `pointsAwarded` per item
+bernilai `null` — soal dan jawaban siswa tetap tampil, tetapi benar/salah,
+poin per soal, kunci, dan pembahasan belum dibuka. `score`/`isPassed` `null`
 artinya penilaian belum final (esai menunggu grading).
 
 ## Event SSE

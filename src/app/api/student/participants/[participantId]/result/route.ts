@@ -92,8 +92,10 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       points: Number(answer.quizQuestion.points),
       selectedOptionLabel: answer.selectedOption?.optionLabel ?? null,
       answerText: answer.answerText,
-      isCorrect: answer.isCorrect,
-      pointsAwarded: answer.pointsAwarded === null ? null : Number(answer.pointsAwarded),
+      // Benar/salah & poin per soal ikut dikunci bersama kunci jawaban: sebelum
+      // canReview, siswa hanya melihat soal dan jawabannya sendiri.
+      isCorrect: canReview ? answer.isCorrect : null,
+      pointsAwarded: canReview && answer.pointsAwarded !== null ? Number(answer.pointsAwarded) : null,
       review: canReview
         ? {
             explanation: answer.quizQuestion.explanation,
