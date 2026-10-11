@@ -31,3 +31,5 @@ Dockerfile
 README.md
 docs
 scripts
+# Aplikasi mobile (Expo) adalah proyek terpisah, bukan bagian image API.
+mobile
