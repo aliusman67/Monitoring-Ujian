@@ -1027,7 +1027,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
     },
 
     '/api/student/quizzes': {
-      get: { tags: ['Student'], summary: 'Daftar kepesertaan siswa ini + saran action — baris peserta dibuat saat publish (tanpa join code); tidak berpaginasi', responses: { 200: okData('Daftar', { type: 'array', items: { type: 'object', properties: { participantId: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, joinedAt: { type: 'string', format: 'date-time', nullable: true }, startedAt: { type: 'string', format: 'date-time', nullable: true }, submittedAt: { type: 'string', format: 'date-time', nullable: true }, kickReason: { type: 'string', nullable: true }, action: { type: 'string', enum: ['join', 'wait', 'continue', 'view_result', 'locked'] }, quiz: { type: 'object' } } } }, [{
+      get: { tags: ['Student'], summary: 'Daftar kepesertaan siswa ini + saran action — baris peserta dibuat saat publish (tanpa join code); tidak berpaginasi', responses: { 200: okData('Daftar', { type: 'array', items: { type: 'object', properties: { participantId: { type: 'integer' }, status: { $ref: '#/components/schemas/ParticipantStatus' }, score: { type: 'number', nullable: true }, joinedAt: { type: 'string', format: 'date-time', nullable: true }, startedAt: { type: 'string', format: 'date-time', nullable: true }, submittedAt: { type: 'string', format: 'date-time', nullable: true }, kickReason: { type: 'string', nullable: true }, violationCount: { type: 'integer', description: 'Total peringatan tercatat' }, action: { type: 'string', enum: ['join', 'wait', 'continue', 'view_result', 'locked'] }, quiz: { type: 'object' } } } }, [{
           participantId: X.pesertaId,
           status: 'invited',
           score: null,
@@ -1035,6 +1035,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           startedAt: null,
           submittedAt: null,
           kickReason: null,
+          violationCount: 0,
           action: 'join',
           quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', description: null, status: 'scheduled', scheduledStartAt: X.start, scheduledEndAt: X.end, maxViolations: 3, showResultToStudent: true, passingScore: 70, questionCount: 5, subjects: [{ id: 4, name: 'Matematika' }], academicYear: { id: 1, name: '2025/2026' } },
         }]) } },

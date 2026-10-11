@@ -1195,6 +1195,7 @@ Array kepesertaan (baris dibuat saat publish — tanpa join code):
 ```jsonc
 [ { "participantId": 501, "status": "invited", "score": null,
     "joinedAt": null, "startedAt": null, "submittedAt": null, "kickReason": null,
+    "violationCount": 0,  // total peringatan tercatat (kartu riwayat)
     "action": "join",     // join | wait | continue | view_result | locked
     "quiz": { "id": 12, "title": "…", "description": null, "status": "scheduled",
               "scheduledStartAt": "…", "scheduledEndAt": "…",

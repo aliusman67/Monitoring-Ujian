@@ -38,6 +38,7 @@ export const GET = handle(async (request: Request) => {
       startedAt: true,
       submittedAt: true,
       kickReason: true,
+      violationCount: true,
       quiz: {
         select: {
           id: true,
@@ -68,6 +69,7 @@ export const GET = handle(async (request: Request) => {
       startedAt: participant.startedAt,
       submittedAt: participant.submittedAt,
       kickReason: participant.kickReason,
+      violationCount: participant.violationCount,
       action: actionFor(participant.status, quiz.status),
       quiz: { ...quiz, questionCount: _count.questions, subjects: subjects.get(quiz.id) ?? [] },
     })),
