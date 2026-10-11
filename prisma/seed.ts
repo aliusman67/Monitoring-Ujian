@@ -299,6 +299,7 @@ async function main() {
     scheduledQuiz = await prisma.quiz.create({
       data: {
         createdBy: author.id,
+        academicYearId: year.id,
         title: scheduledTitle,
         description: 'Latihan bilangan bulat dan bangun datar',
         scheduledStartAt: start,
@@ -356,6 +357,7 @@ async function main() {
     const completed = await prisma.quiz.create({
       data: {
         createdBy: author.id,
+        academicYearId: year.id,
         title: completedTitle,
         description: 'Fixture riwayat: sudah selesai dan dinilai',
         scheduledStartAt: start,

@@ -33,6 +33,7 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       siswa: {
         select: {
           nis: true,
+          agama: true,
           studentClasses: {
             select: { class: { select: { id: true, name: true, academicYearId: true } } },
           },
@@ -49,6 +50,7 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
     role: role.name,
     nis: siswa?.nis ?? null,
     nip: guru?.nip ?? null,
+    agama: siswa?.agama ?? null,
     classes: siswa?.studentClasses.map((entry) => entry.class) ?? [],
   });
 });
@@ -70,7 +72,7 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
     throw ApiError.unprocessable('Anda tidak dapat menonaktifkan akun sendiri');
   }
 
-  const { classId, nis, nip, status, password, ...profile } = body;
+  const { classId, nis, nip, agama, status, password, ...profile } = body;
 
   await prisma.$transaction(async (tx) => {
     const data: Record<string, unknown> = { ...profile };
@@ -81,8 +83,11 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
     if (password) data.passwordHash = await hashPassword(password);
     await tx.user.update({ where: { id: userId }, data });
 
-    if (nis && existing.siswa) {
-      await tx.siswa.update({ where: { userId }, data: { nis } });
+    if ((nis || agama !== undefined) && existing.siswa) {
+      await tx.siswa.update({
+        where: { userId },
+        data: { ...(nis ? { nis } : {}), ...(agama !== undefined ? { agama } : {}) },
+      });
     }
     if (nip) {
       await tx.guru.update({ where: { userId }, data: { nip } });

@@ -268,6 +268,10 @@ langsung (`studentId`, id tabel `siswa`).
 Status quiz: `draft` → `scheduled` → `ongoing` → `completed`, dengan `cancelled`
 sebagai jalur keluar. Semua lowercase.
 
+Quiz baru otomatis dikaitkan ke **tahun ajaran aktif** saat dibuat
+(`quizzes.academic_year_id`, nullable; quiz lama diisi tahun ajaran aktif oleh
+migrasi). Nilai ini menjadi "periode" pada riwayat siswa.
+
 ### Validasi bentrok jadwal
 
 Saat create, PATCH, maupun publish, server menolak jadwal yang beririsan dengan
@@ -654,9 +658,14 @@ Body opsional; jalur cookie logout tetap membersihkan cookie meski CSRF gagal
   "role": "siswa", "mustChangePassword": true,
   "nis": "20251010", "nip": null,
   "classes": [ { "id": 2, "name": "7A", "status": "active" } ],   // [] utk guru/admin
+  "agama": "Islam",            // hanya siswa ybs; null utk role lain / belum diisi
+  "academicYear": { "id": 1, "name": "2025/2026" },   // tahun ajaran AKTIF; null utk non-siswa
   "authStrategy": "jwt"        // "jwt" | "session"
 } }
 ```
+`agama` adalah data sensitif: hanya keluar di sini (milik siswa sendiri) dan di
+`GET /api/users/{id}` untuk admin — tidak pernah di daftar pengguna, daftar
+peserta, ruang tunggu, monitor, maupun audit log.
 
 ### POST /api/auth/forgot-password — PUBLIK
 `{ "identifier": "…" }` — **selalu** 200 dengan pesan generik (anti
@@ -717,9 +726,10 @@ Filter query: `role` (`admin|guru|siswa`), `classId` (integer),
 ### POST /api/users — ADMIN
 Body mengikuti role:
 ```jsonc
-// siswa: nis wajib, classId (id tabel classes) opsional
+// siswa: nis wajib, classId (id tabel classes) & agama opsional
 { "role": "siswa", "name": "Andi Pratama", "nis": "20251234",
-  "password": "Siswa#12345", "classId": 3 }
+  "password": "Siswa#12345", "classId": 3, "agama": "Islam" }
+// agama: Islam | Kristen | Katolik | Hindu | Buddha | Khonghucu | Kepercayaan (hanya siswa)
 // guru/admin: nip wajib
 { "role": "guru", "name": "Budi Santoso", "nip": "198503152010011002",
   "email": "budi@smpn5.sch.id", "password": "Guru#12345" }
@@ -728,9 +738,10 @@ Body mengikuti role:
 
 ### GET/PATCH/DELETE /api/users/{id}
 - GET — ADMIN. Detail (+ `mustChangePw`, `lastLoginAt`, `deactivatedAt`,
-  `classes` dengan `academicYearId`).
+  `classes` dengan `academicYearId`, `agama` untuk siswa).
 - PATCH — ADMIN. Field whitelist: `name, username, email, phone, gender,
-  avatarUrl, nis, nip, classId, status, password`. `classId` = re-enroll penuh
+  avatarUrl, nis, nip, classId, agama, status, password` (`agama` hanya
+  berlaku untuk siswa; `null` = kosongkan). `classId` = re-enroll penuh
   (siswa dipindah ke satu kelas, `null` = keluar); `status: "inactive"` →
   session & refresh token dicabut. Tidak bisa menonaktifkan/menghapus diri
   sendiri (`422`). Ganti password hanya mengubah hash — pencabutan otomatis

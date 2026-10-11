@@ -114,7 +114,9 @@ export const POST = handle(async (request: Request) => {
     });
 
     if (body.role === RoleName.STUDENT) {
-      const siswa = await tx.siswa.create({ data: { userId: createdUser.id, nis: body.nis! } });
+      const siswa = await tx.siswa.create({
+        data: { userId: createdUser.id, nis: body.nis!, agama: body.agama ?? null },
+      });
       if (body.classId) {
         await tx.studentClass.create({ data: { studentId: siswa.id, classId: body.classId } });
       }

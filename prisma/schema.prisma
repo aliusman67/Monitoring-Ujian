@@ -202,6 +202,9 @@ model Siswa {
   id     Int    @id @default(autoincrement())
   userId Int    @unique @map("user_id")
   nis    String @unique @db.VarChar(50)
+  /// Data sensitif: hanya keluar di /api/auth/me milik siswa sendiri dan
+  /// detail pengguna untuk admin — jangan di-select pada daftar/peserta/log.
+  agama  String? @db.VarChar(30)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -241,6 +244,7 @@ model AcademicYear {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   classes Class[]
+  quizzes Quiz[]
 
   @@map("academic_years")
 }
@@ -381,10 +385,15 @@ model Quiz {
   startedAt DateTime?  @map("started_at") @db.Timestamptz(3)
   endedAt   DateTime?  @map("ended_at") @db.Timestamptz(3)
 
+  /// Periode riwayat: tahun ajaran aktif saat quiz dibuat (data lama diisi
+  /// tahun ajaran aktif oleh migrasi)
+  academicYearId Int? @map("academic_year_id")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   creator      User              @relation("QuizCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  academicYear AcademicYear?     @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
   questions    QuizQuestion[]
   targets      QuizTarget[]
   participants QuizParticipant[]
@@ -392,6 +401,7 @@ model Quiz {
 
   @@index([status, scheduledStartAt])
   @@index([createdBy])
+  @@index([academicYearId])
   @@map("quizzes")
 }
 
