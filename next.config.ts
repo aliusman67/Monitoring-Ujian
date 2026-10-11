@@ -30,6 +30,12 @@ const nextConfig: NextConfig = {
   poweredByHeader: false,
   // Paket native Prisma tidak boleh di-bundle oleh server build
   serverExternalPackages: ['@prisma/client', 'bcryptjs'],
+  // Route yang membaca disk secara dinamis (mis. /api/uploads/[...path])
+  // membuat tracer ikut menyalin isi repo ke .next/standalone. Riwayat git
+  // tidak pernah dibutuhkan server.
+  outputFileTracingExcludes: {
+    '/**': ['./.git/**/*'],
+  },
   async headers() {
     return [
       {

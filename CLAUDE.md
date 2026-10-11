@@ -10,4 +10,4 @@
 - **TypeScript** + Node.js 22
 
 ### Mobile
-- **React Native (Expo, development build)** + TypeScript — aplikasi **siswa** (Android dulu, iOS menyusul) di folder `mobile/` dengan package.json/lockfile/node_modules sendiri (bukan workspace); konsumsi API via JWT Bearer
+- **React Native (Expo, development build)** + TypeScript — aplikasi **siswa** (Android dulu, iOS menyusul) di repo terpisah `mobile-quiz` (github.com/ZanCo21/mobile-quiz); konsumsi API via JWT Bearer. PRD mobile tetap di `docs/mobile/`

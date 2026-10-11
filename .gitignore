@@ -29,11 +29,3 @@ Thumbs.db
 # Log
 *.log
 npm-debug.log*
-
-# Aplikasi mobile (Expo): dependensi, cache, hasil prebuild, dan env lokal
-mobile/node_modules
-mobile/.expo
-mobile/android
-mobile/ios
-mobile/.env
-!mobile/.env.example
