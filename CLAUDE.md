@@ -10,4 +10,4 @@
 - **TypeScript** + Node.js 22
 
 ### Mobile
-- **Flutter** — aplikasi siswa & pengawas (Android/iOS), proyek terpisah; konsumsi API via JWT Bearer + header signature HMAC
+- **React Native (Expo, development build)** + TypeScript — aplikasi **siswa** (Android dulu, iOS menyusul) di folder `mobile/` dengan package.json/lockfile/node_modules sendiri (bukan workspace); konsumsi API via JWT Bearer
