@@ -26,9 +26,16 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       id: true,
       status: true,
       score: true,
+      startedAt: true,
       submittedAt: true,
       violationCount: true,
       kickReason: true,
+      // Pelanggaran terakhir (kartu alert di layar hasil/terminasi).
+      violations: {
+        select: { typeCode: true, occurredAt: true, type: { select: { label: true } } },
+        orderBy: { occurredAt: 'desc' },
+        take: 1,
+      },
       quiz: {
         select: {
           id: true,
@@ -79,9 +86,17 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       status: participant.status,
       score,
       isPassed: score === null ? null : score >= participant.quiz.passingScore,
+      startedAt: participant.startedAt,
       submittedAt: participant.submittedAt,
       violationCount: participant.violationCount,
       kickReason: participant.kickReason,
+      lastViolation: participant.violations[0]
+        ? {
+            typeCode: participant.violations[0].typeCode,
+            label: participant.violations[0].type.label,
+            occurredAt: participant.violations[0].occurredAt,
+          }
+        : null,
     },
     quiz: { ...participant.quiz, subjects: subjects.get(participant.quiz.id) ?? [] },
     canReview,

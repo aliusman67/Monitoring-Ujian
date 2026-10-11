@@ -1164,7 +1164,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
               items: { type: 'array', items: { type: 'object', properties: { position: { type: 'integer' }, type: { $ref: '#/components/schemas/QuestionType' }, content: { type: 'string' }, points: { type: 'number' }, selectedOptionLabel: { type: 'string', nullable: true }, answerText: { type: 'string', nullable: true }, isCorrect: { type: 'boolean', nullable: true }, pointsAwarded: { type: 'number', nullable: true }, review: { type: 'object', nullable: true, description: '{ explanation, options[+isCorrect] } — null selama canReview false' } } } },
             },
           }, {
-            participant: { id: X.pesertaId, status: 'submitted', score: 86.67, isPassed: true, submittedAt: X.end, violationCount: 2, kickReason: null },
+            participant: { id: X.pesertaId, status: 'submitted', score: 86.67, isPassed: true, submittedAt: X.end, violationCount: 2, kickReason: null, startedAt: X.start, lastViolation: { typeCode: 'APP_BACKGROUND', label: 'Aplikasi pindah ke latar belakang', occurredAt: X.now } },
             quiz: { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'completed', endedAt: X.end, scheduledEndAt: X.end, passingScore: 70, showResultToStudent: true, subjects: [{ id: 4, name: 'Matematika' }] },
             canReview: true,
             items: [{ position: 1, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah ...', points: 1, selectedOptionLabel: 'B', answerText: null, isCorrect: true, pointsAwarded: 1, review: { explanation: '15 + 27 = 42', options: [{ optionLabel: 'A', optionText: '32', isCorrect: false }, { optionLabel: 'B', optionText: '42', isCorrect: true }] } }],

@@ -1334,7 +1334,10 @@ Gerbang: pembahasan + kunci (`review`) hanya keluar bila quiz sudah selesai
 ```jsonc
 { "participant": { "id": 501, "status": "submitted", "score": 86.67,
                    "isPassed": true, "submittedAt": "…",
-                   "violationCount": 2, "kickReason": null },
+                   "violationCount": 2, "kickReason": null,
+                   "startedAt": "…",
+                   "lastViolation": { "typeCode": "APP_BACKGROUND", "label": "Aplikasi pindah ke latar belakang",
+                                      "occurredAt": "…" } },   // null bila tidak ada
   "quiz": { "id": 12, "title": "…", "status": "completed", "endedAt": "…",
             "scheduledEndAt": "…", "passingScore": 70,
             "showResultToStudent": true,
