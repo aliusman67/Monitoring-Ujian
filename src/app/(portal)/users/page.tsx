@@ -45,6 +45,8 @@ export default function UsersPage() {
   const [importOpen, setImportOpen] = useState(false);
   const [deactivating, setDeactivating] = useState<UserPayload | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
+  const [resettingSession, setResettingSession] = useState<UserPayload | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const load = useCallback(async () => {
@@ -94,6 +96,20 @@ export default function UsersPage() {
   function openEdit(row: UserPayload) {
     setEditing(row);
     setFormOpen(true);
+  }
+
+  /** Satu sesi aktif per siswa: akhiri semua sesi agar siswa bisa login di perangkat lain. */
+  async function resetSession(row: UserPayload) {
+    setConfirmBusy(true);
+    try {
+      await api.post(`/api/users/${row.id}/reset-session`, {});
+      setNotice(`Sesi login "${row.name}" telah direset.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Gagal mereset sesi login.');
+    } finally {
+      setConfirmBusy(false);
+      setResettingSession(null);
+    }
   }
 
   async function toggleStatus(row: UserPayload) {
@@ -178,11 +194,23 @@ export default function UsersPage() {
       header: 'Aksi',
       className: 'w-[154px]',
       render: (row) => (
-        <div className="flex items-center gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <button type="button" onClick={() => openEdit(row)} className="font-semibold text-primary hover:underline">
             Edit
           </button>
           <span className="text-muted">·</span>
+          {row.role === 'siswa' && row.status === 'active' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setResettingSession(row)}
+                className="font-semibold text-primary hover:underline"
+              >
+                Reset sesi
+              </button>
+              <span className="text-muted">·</span>
+            </>
+          ) : null}
           <button
             type="button"
             onClick={() => setDeactivating(row)}
@@ -252,6 +280,7 @@ export default function UsersPage() {
         </p>
       </div>
 
+      {notice ? <p className="text-[13px] leading-[1.45] text-primary-strong">{notice}</p> : null}
       {loading ? <LoadingPanel /> : null}
       {!loading && error ? <ErrorPanel message={error} onRetry={load} /> : null}
 
@@ -291,6 +320,20 @@ export default function UsersPage() {
         }
         confirmLabel={deactivating?.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
         confirmVariant={deactivating?.status === 'active' ? 'danger' : 'primary'}
+      />
+      <ConfirmModal
+        open={Boolean(resettingSession)}
+        onClose={() => setResettingSession(null)}
+        onConfirm={() => resettingSession && void resetSession(resettingSession)}
+        busy={confirmBusy}
+        title="Reset sesi login?"
+        description={
+          resettingSession
+            ? `Semua sesi login "${resettingSession.name}" (web & aplikasi) akan diakhiri sehingga siswa dapat login kembali dari perangkat lain. Data ujian tidak berubah.`
+            : ''
+        }
+        confirmLabel="Reset Sesi"
+        confirmVariant="primary"
       />
     </div>
   );

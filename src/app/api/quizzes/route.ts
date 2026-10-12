@@ -98,11 +98,14 @@ export const POST = handle(async (request: Request) => {
     select: { id: true, type: true, content: true, points: true, explanation: true, imageUrl: true },
   });
   const questionById = new Map(questions.map((question) => [question.id, question]));
+  // Periode riwayat siswa = tahun ajaran aktif saat quiz dibuat.
+  const activeYear = await prisma.academicYear.findFirst({ where: { isActive: true }, select: { id: true } });
 
   const quiz = await prisma.$transaction(async (tx) => {
     const createdQuiz = await tx.quiz.create({
       data: {
         createdBy: auth.user.id,
+        academicYearId: activeYear?.id ?? null,
         title: body.title,
         description: body.description,
         scheduledStartAt: body.scheduledStartAt,

@@ -26,6 +26,7 @@ export const GET = handle(async (request: Request) => {
       siswa: {
         select: {
           nis: true,
+          agama: true,
           studentClasses: {
             select: { class: { select: { id: true, name: true, status: true } } },
           },
@@ -37,6 +38,11 @@ export const GET = handle(async (request: Request) => {
 
   const { role, siswa, guru, mustChangePw, status, ...profile } = user;
 
+  // Agama & tahun ajaran hanya untuk siswa ybs (profil mobile); role lain null.
+  const academicYear = siswa
+    ? await prisma.academicYear.findFirst({ where: { isActive: true }, select: { id: true, name: true } })
+    : null;
+
   return ok({
     ...profile,
     status,
@@ -45,6 +51,8 @@ export const GET = handle(async (request: Request) => {
     nis: siswa?.nis ?? null,
     nip: guru?.nip ?? null,
     classes: siswa?.studentClasses.map((entry) => entry.class) ?? [],
+    agama: siswa?.agama ?? null,
+    academicYear,
     authStrategy: auth.strategy,
   });
 });

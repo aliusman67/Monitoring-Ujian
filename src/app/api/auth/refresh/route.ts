@@ -6,6 +6,7 @@ import { refreshSchema } from '@/lib/validators/auth';
 import { env } from '@/lib/env';
 import { rateLimit, rateLimitIp } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
+import { REVOKE_RESET } from '@/lib/services/student-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,6 +49,7 @@ export const POST = handle(async (request: Request) => {
       refreshTokenHash: true,
       expiresAt: true,
       revokedAt: true,
+      revokeReason: true,
       deviceId: true,
       user: {
         select: {
@@ -63,6 +65,18 @@ export const POST = handle(async (request: Request) => {
 
   if (!stored || !safeEqual(hashToken(rawToken), stored.refreshTokenHash)) {
     throw ApiError.unauthorized('Refresh token tidak valid');
+  }
+
+  if (stored.revokedAt && stored.revokeReason) {
+    // Dicabut karena sesi siswa diganti perangkat lain / direset guru-admin.
+    // Bukan indikasi pencurian: JANGAN cabut sesi lain (sesi baru yang sah).
+    throw new ApiError(
+      'UNAUTHORIZED',
+      stored.revokeReason === REVOKE_RESET
+        ? 'Sesi Anda telah direset oleh guru/admin. Silakan login kembali'
+        : 'Sesi berakhir karena akun ini login di perangkat lain. Silakan login kembali',
+      { reason: stored.revokeReason },
+    );
   }
 
   if (stored.revokedAt) {
@@ -119,6 +133,7 @@ export const POST = handle(async (request: Request) => {
       role: stored.user.role.name,
       username: stored.user.username,
       name: stored.user.name,
+      sessionId: next.id,
     }),
     signRefreshToken({ userId: stored.userId, tokenId: `${next.id}.${rawNext}` }),
   ]);

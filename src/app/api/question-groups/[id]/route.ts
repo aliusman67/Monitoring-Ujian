@@ -3,6 +3,7 @@ import { ApiError, assertId, handle, noContent, ok, parseBody } from '@/lib/http
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { updateQuestionGroupSchema } from '@/lib/validators/question';
 import { writeAudit } from '@/lib/audit';
+import { assertSubjectExists } from '@/lib/services/subjects';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,8 +20,10 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       title: true,
       description: true,
       status: true,
+      subjectId: true,
       createdAt: true,
       creator: { select: { id: true, name: true } },
+      subject: { select: { id: true, name: true } },
       _count: { select: { questions: true } },
     },
   });
@@ -36,6 +39,7 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
   const { id } = await context.params;
   const groupId = assertId(id);
   const body = await parseBody(request, updateQuestionGroupSchema);
+  await assertSubjectExists(body.subjectId);
 
   const existing = await prisma.questionGroup.findUniqueOrThrow({
     where: { id: groupId },
@@ -46,7 +50,14 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
   const group = await prisma.questionGroup.update({
     where: { id: groupId },
     data: body,
-    select: { id: true, title: true, description: true, status: true },
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      status: true,
+      subjectId: true,
+      subject: { select: { id: true, name: true } },
+    },
   });
 
   writeAudit({

@@ -4,6 +4,9 @@ import { RoleName } from '../roles';
 
 export const roleSchema = z.enum([RoleName.ADMIN, RoleName.TEACHER, RoleName.STUDENT]);
 
+/** Agama siswa (data sensitif; lihat catatan di model Siswa). */
+export const agamaSchema = z.enum(['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Khonghucu', 'Kepercayaan']);
+
 const baseUserFields = {
   name: z.string().trim().min(3, 'Nama minimal 3 karakter').max(150),
   username: z.string().trim().min(3).max(100).optional(),
@@ -27,6 +30,7 @@ export const createUserSchema = z
     nis: z.string().trim().min(3, 'NIS minimal 3 karakter').max(50).optional(),
     nip: z.string().trim().min(3, 'NIP minimal 3 karakter').max(50).optional(),
     classId: idSchema.optional(),
+    agama: agamaSchema.optional().nullable(),
   })
   .superRefine((data, ctx) => {
     if (data.role === RoleName.STUDENT && !data.nis) {
@@ -37,6 +41,9 @@ export const createUserSchema = z
     }
     if (data.role !== RoleName.STUDENT && data.classId) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['classId'], message: 'Kelas hanya berlaku untuk siswa' });
+    }
+    if (data.role !== RoleName.STUDENT && data.agama) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['agama'], message: 'Agama hanya berlaku untuk siswa' });
     }
   });
 
@@ -52,6 +59,8 @@ export const updateUserSchema = z
     nis: z.string().trim().min(3).max(50).optional(),
     nip: z.string().trim().min(3).max(50).optional(),
     classId: idSchema.nullable().optional(),
+    /** Hanya berlaku untuk akun siswa (diabaikan untuk role lain). */
+    agama: agamaSchema.nullable().optional(),
     status: z.enum(['active', 'inactive']).optional(),
     password: passwordSchema.optional(),
   })

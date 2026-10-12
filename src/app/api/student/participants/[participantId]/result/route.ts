@@ -1,7 +1,8 @@
 import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
-import { assertOwnParticipant } from '@/lib/services/participant';
+import { assertOwnParticipant, studentCanSeeResult } from '@/lib/services/participant';
+import { subjectsByQuiz } from '@/lib/services/subjects';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,9 +26,16 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       id: true,
       status: true,
       score: true,
+      startedAt: true,
       submittedAt: true,
       violationCount: true,
       kickReason: true,
+      // Pelanggaran terakhir (kartu alert di layar hasil/terminasi).
+      violations: {
+        select: { typeCode: true, occurredAt: true, type: { select: { label: true } } },
+        orderBy: { occurredAt: 'desc' },
+        take: 1,
+      },
       quiz: {
         select: {
           id: true,
@@ -42,9 +50,11 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
     },
   });
 
-  const quizDone = participant.quiz.status === 'completed' || participant.quiz.endedAt !== null;
-  const canReview = quizDone && participant.quiz.showResultToStudent;
+  const canReview = studentCanSeeResult(participant.quiz);
+  // Skor ikut dikunci bersama kunci jawaban (tidak bocor selama ujian).
+  const score = canReview && participant.score !== null ? Number(participant.score) : null;
 
+  const subjects = await subjectsByQuiz([participant.quiz.id]);
   const answers = await prisma.quizAnswer.findMany({
     where: { quizParticipantId: participantId },
     select: {
@@ -74,14 +84,21 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
     participant: {
       id: participant.id,
       status: participant.status,
-      score: participant.score === null ? null : Number(participant.score),
-      isPassed:
-        participant.score === null ? null : Number(participant.score) >= participant.quiz.passingScore,
+      score,
+      isPassed: score === null ? null : score >= participant.quiz.passingScore,
+      startedAt: participant.startedAt,
       submittedAt: participant.submittedAt,
       violationCount: participant.violationCount,
       kickReason: participant.kickReason,
+      lastViolation: participant.violations[0]
+        ? {
+            typeCode: participant.violations[0].typeCode,
+            label: participant.violations[0].type.label,
+            occurredAt: participant.violations[0].occurredAt,
+          }
+        : null,
     },
-    quiz: participant.quiz,
+    quiz: { ...participant.quiz, subjects: subjects.get(participant.quiz.id) ?? [] },
     canReview,
     items: answers.map((answer) => ({
       position: answer.position,
@@ -90,8 +107,10 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       points: Number(answer.quizQuestion.points),
       selectedOptionLabel: answer.selectedOption?.optionLabel ?? null,
       answerText: answer.answerText,
-      isCorrect: answer.isCorrect,
-      pointsAwarded: answer.pointsAwarded === null ? null : Number(answer.pointsAwarded),
+      // Benar/salah & poin per soal ikut dikunci bersama kunci jawaban: sebelum
+      // canReview, siswa hanya melihat soal dan jawabannya sendiri.
+      isCorrect: canReview ? answer.isCorrect : null,
+      pointsAwarded: canReview && answer.pointsAwarded !== null ? Number(answer.pointsAwarded) : null,
       review: canReview
         ? {
             explanation: answer.quizQuestion.explanation,
