@@ -79,7 +79,7 @@ function styleTableHeader(row: ExcelJS.Row): void {
 export async function buildStyledWorkbook(
   doc: ExportDoc,
   options: { answers?: ExportAnswerRow[] } = {},
-): Promise<Uint8Array> {
+): Promise<ArrayBuffer> {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'Quizkan';
   workbook.created = new Date();
@@ -238,8 +238,12 @@ export async function buildStyledWorkbook(
     });
   }
 
-  // Uint8Array baru (bukan Buffer): tipe BodyInit undici menuntut
-  // ArrayBufferView atas ArrayBuffer, dan Buffer<ArrayBufferLike> tidak lolos.
-  const buffer = await workbook.xlsx.writeBuffer();
-  return new Uint8Array(buffer);
+  // Typing exceljs 3.x mendeklarasikan hasil writeBuffer() sebagai `Buffer`
+  // yang bukan Buffer Node (tidak punya `length`), sehingga tidak lolos ke
+  // overload Uint8Array mana pun. Di runtime nilainya biner biasa, jadi
+  // dinormalisasi lewat ArrayLike<number>; salinan barunya sekaligus memenuhi
+  // tuntutan BodyInit undici akan ArrayBuffer pasti.
+  const written = (await workbook.xlsx.writeBuffer()) as unknown as ArrayLike<number>;
+  const bytes = new Uint8Array(written);
+  return bytes.buffer;
 }
