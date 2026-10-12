@@ -33,6 +33,13 @@ export function ParticipantDrawer({ quizId, participant, onClose, onKicked }: Pa
   const [reason, setReason] = useState('');
   const [kicking, setKicking] = useState(false);
   const [kickError, setKickError] = useState<string | null>(null);
+  const [resetOpen, setResetOpen] = useState(false);
+  const [resetting, setResetting] = useState(false);
+  const [resetMessage, setResetMessage] = useState<string | null>(null);
+
+  useEffect(() => {
+    setResetMessage(null);
+  }, [participant]);
 
   useEffect(() => {
     if (!participant) {
@@ -83,6 +90,22 @@ export function ParticipantDrawer({ quizId, participant, onClose, onKicked }: Pa
       setKickError(err instanceof ApiRequestError ? err.body.message : 'Gagal mengeluarkan peserta.');
     } finally {
       setKicking(false);
+    }
+  }
+
+  /** Satu sesi aktif per siswa: reset agar siswa bisa login dari perangkat lain. */
+  async function submitResetSession() {
+    const userId = participant?.user?.id;
+    if (!userId) return;
+    setResetting(true);
+    try {
+      await api.post(`/api/users/${userId}/reset-session`, {});
+      setResetMessage('Sesi login direset. Siswa dapat login kembali dari perangkat mana pun.');
+    } catch (err) {
+      setResetMessage(err instanceof ApiRequestError ? err.body.message : 'Gagal mereset sesi login.');
+    } finally {
+      setResetting(false);
+      setResetOpen(false);
     }
   }
 
@@ -169,7 +192,16 @@ export function ParticipantDrawer({ quizId, participant, onClose, onKicked }: Pa
           </div>
         </div>
 
-        <div className="border-t border-line px-5 py-4">
+        <div className="flex flex-col gap-2 border-t border-line px-5 py-4">
+          {resetMessage ? <p className="text-[13px] text-muted">{resetMessage}</p> : null}
+          <Button
+            variant="secondary"
+            className="w-full"
+            onClick={() => setResetOpen(true)}
+            disabled={!participant.user?.id}
+          >
+            Reset Sesi Login
+          </Button>
           <Button
             variant="danger"
             className="w-full"
@@ -207,6 +239,24 @@ export function ParticipantDrawer({ quizId, participant, onClose, onKicked }: Pa
           placeholder="Contoh: terdeteksi membuka aplikasi lain berulang kali."
         />
       </Modal>
+
+      <Modal
+        open={resetOpen}
+        onClose={() => setResetOpen(false)}
+        title="Reset Sesi Login"
+        description={`Semua sesi login ${participant.user?.name ?? 'siswa ini'} (web & aplikasi) akan diakhiri. Status ujian tidak berubah; siswa perlu login kembali.`}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setResetOpen(false)}>
+              Batal
+            </Button>
+            <Button onClick={submitResetSession} loading={resetting}>
+              Reset Sesi
+            </Button>
+          </>
+        }
+      />
     </>
   );
 }

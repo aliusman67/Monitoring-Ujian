@@ -10,4 +10,4 @@
 - **TypeScript** + Node.js 22
 
 ### Mobile
-- **Flutter** — aplikasi siswa & pengawas (Android/iOS), proyek terpisah; konsumsi API via JWT Bearer + header signature HMAC
+- **React Native (Expo, development build)** + TypeScript — aplikasi **siswa** (Android dulu, iOS menyusul) di repo terpisah `mobile-quiz` (github.com/ZanCo21/mobile-quiz); konsumsi API via JWT Bearer. PRD mobile tetap di `docs/mobile/`

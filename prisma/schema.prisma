@@ -171,9 +171,13 @@ model AuthSession {
   lastSeenAt  DateTime? @map("last_seen_at") @db.Timestamptz(3)
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
   revokedAt   DateTime? @map("revoked_at") @db.Timestamptz(3)
+  /// Alasan pencabutan non-rotasi: "superseded" (login siswa di perangkat
+  /// lain) | "reset" (guru/admin). Baris bertanda ini TIDAK memicu deteksi
+  /// reuse saat refresh, agar perangkat lama tidak mencabut sesi yang baru.
+  revokeReason String?  @map("revoke_reason") @db.VarChar(30)
 
   user       User         @relation(fields: [userId], references: [id], onDelete: Cascade)
-  replacedBy AuthSession? @relation("AuthSessionReplacement", fields: [replacedById], references: [id], onDelete: SetNull)
+  replacedBy AuthSession?@relation("AuthSessionReplacement", fields: [replacedById], references: [id], onDelete: SetNull)
   replacement AuthSession? @relation("AuthSessionReplacement")
 
   @@index([userId, revokedAt])
@@ -202,6 +206,9 @@ model Siswa {
   id     Int    @id @default(autoincrement())
   userId Int    @unique @map("user_id")
   nis    String @unique @db.VarChar(50)
+  /// Data sensitif: hanya keluar di /api/auth/me milik siswa sendiri dan
+  /// detail pengguna untuk admin — jangan di-select pada daftar/peserta/log.
+  agama  String? @db.VarChar(30)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
@@ -241,6 +248,7 @@ model AcademicYear {
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   classes Class[]
+  quizzes Quiz[]
 
   @@map("academic_years")
 }
@@ -283,20 +291,37 @@ model StudentClass {
 // Bank soal
 // ----------------------------------------------------------------------------
 
+/// Mata pelajaran (master data; diisi lewat seeder). Dipakai sebagai label
+/// kelompok soal dan diturunkan ke quiz lewat snapshot soal.
+model Subject {
+  id   Int    @id @default(autoincrement())
+  name String @unique @db.VarChar(100)
+
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  questionGroups QuestionGroup[]
+
+  @@map("subjects")
+}
+
 model QuestionGroup {
   id          Int            @id @default(autoincrement())
   title       String         @db.VarChar(200)
   description String?        @db.Text
   status      QuestionStatus @default(active)
   createdBy   Int            @map("created_by")
+  /// Mata pelajaran (opsional; kelompok lama tetap NULL)
+  subjectId   Int?           @map("subject_id")
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
 
   creator   User       @relation("QuestionGroupCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  subject   Subject?   @relation(fields: [subjectId], references: [id], onDelete: SetNull)
   questions Question[]
 
   @@index([status])
   @@index([createdBy])
+  @@index([subjectId])
   @@map("question_groups")
 }
 
@@ -364,10 +389,15 @@ model Quiz {
   startedAt DateTime?  @map("started_at") @db.Timestamptz(3)
   endedAt   DateTime?  @map("ended_at") @db.Timestamptz(3)
 
+  /// Periode riwayat: tahun ajaran aktif saat quiz dibuat (data lama diisi
+  /// tahun ajaran aktif oleh migrasi)
+  academicYearId Int? @map("academic_year_id")
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 
   creator      User              @relation("QuizCreator", fields: [createdBy], references: [id], onDelete: Restrict)
+  academicYear AcademicYear?     @relation(fields: [academicYearId], references: [id], onDelete: SetNull)
   questions    QuizQuestion[]
   targets      QuizTarget[]
   participants QuizParticipant[]
@@ -375,6 +405,7 @@ model Quiz {
 
   @@index([status, scheduledStartAt])
   @@index([createdBy])
+  @@index([academicYearId])
   @@map("quizzes")
 }
 

@@ -628,7 +628,7 @@ export function QuestionEditor({
             </option>
             {groups.map((group) => (
               <option key={group.id} value={group.id}>
-                {group.title}
+                {group.subject ? `${group.title} (${group.subject.name})` : group.title}
               </option>
             ))}
           </Select>

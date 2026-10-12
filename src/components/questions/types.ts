@@ -12,6 +12,8 @@ export interface QuestionGroup {
   title: string;
   description?: string | null;
   status: string;
+  subjectId?: number | null;
+  subject?: { id: number; name: string } | null;
   creator?: { id: number; name: string };
   questionCount?: number;
   createdAt?: string;

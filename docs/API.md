@@ -106,6 +106,7 @@ Bantu klien memakai `src/lib/signature-client.ts` (`signedFetch` / `buildSignatu
 | POST | `/api/auth/forgot-password` | PUBLIK | Minta tautan reset. Selalu membalas sukses. |
 | POST | `/api/auth/reset-password` | PUBLIK | Setel password baru dengan token dari tautan reset. |
 | POST | `/api/auth/change-password` | SEMUA | Ganti password sendiri. |
+| POST | `/api/users/{id}/reset-session` | GURU/ADMIN | Akhiri seluruh sesi login **siswa** (web & mobile) — aturan satu sesi aktif. |
 
 Login menerima **`identifier`** — username ATAU **NIP guru** (dicocokkan dari
 kolom `guru.nip`; username siswa = NIS). Login via email belum dibutuhkan,
@@ -118,6 +119,49 @@ jadi email tidak diterima sebagai identifier.
 // POST /api/auth/token  (tambahkan deviceId untuk klien mobile)
 { "identifier": "20251010", "password": "Siswa#12345", "deviceId": "android-123" }
 ```
+
+### Satu sesi aktif per siswa
+
+Berlaku **hanya untuk role siswa**, pada kedua jalur login (`/api/auth/login`
+dan `/api/auth/token`). Guru dan admin tidak berubah.
+
+- **Sesi aktif** = sesi cookie (`sessions`) atau refresh token (`auth_sessions`)
+  yang belum dicabut/kedaluwarsa **dan** punya aktivitas dalam
+  `STUDENT_SESSION_IDLE_SECONDS` terakhir (default 300).
+- **Heartbeat**: setiap request terautentikasi siswa menghitung sebagai
+  aktivitas — heartbeat ujian (15 dtk), autosave, polling, `GET /api/auth/me`.
+  Access token kini membawa klaim `sid` (id `auth_sessions`); jalur cookie
+  memakai `last_activity_at`. Aplikasi yang ditutup berhenti mengirim → sesinya
+  kedaluwarsa sendiri setelah jendela lewat. **Klien mobile sebaiknya melakukan
+  request ringan (mis. `GET /api/auth/me`) minimal tiap 60 dtk saat di depan
+  layar** agar sesi tidak diambil alih perangkat lain.
+- **Login kedua ditolak** selama sesi lain aktif:
+  ```jsonc
+  // 409
+  { "success": false, "error": { "code": "SESSION_ACTIVE",
+    "message": "Akun ini sedang aktif di perangkat lain. …",
+    "details": { "retryAfterSeconds": 240,
+      "device": "Chrome di Windows",          // label kasar dari user agent; tanpa IP/UA mentah
+      "lastActiveAt": "2026-10-06T02:12:00.000Z" } } }
+  ```
+  Pengecualian (dianggap perangkat yang sama): login mobile dengan `deviceId`
+  yang sama dengan sesi aktif, atau login web dari browser yang masih membawa
+  cookie session akun tersebut (mis. login ulang setelah ganti password wajib).
+- **Login berhasil mencabut semua sesi siswa yang lain.** Access token dari
+  sesi yang dicabut langsung ditolak `401` (cache validitas ≤ 30 dtk per
+  instance). Refresh token-nya dibalas
+  `401 { details: { reason: "superseded" | "reset" } }` **tanpa** memicu
+  deteksi reuse (sesi baru tidak ikut dicabut).
+- **Reset oleh guru/admin**: `POST /api/users/{id}/reset-session` (tombol
+  "Reset Sesi Login" di drawer peserta halaman monitor, dan "Reset sesi" di
+  Manajemen Pengguna). Target harus siswa (`422` selain itu).
+- **Logout Bearer siswa** tanpa `refreshToken` ikut mencabut sesi `sid`-nya.
+- Catatan: `change-password` lewat Bearer mencabut seluruh refresh token
+  (perilaku lama), sehingga token siswa ber-`sid` ikut mati — klien wajib
+  login ulang dengan password baru (sama seperti alur web).
+- Keterbatasan: access token yang terbit sebelum rotasi refresh tetap sah
+  sampai TTL-nya habis (≤ `ACCESS_TOKEN_TTL_MINUTES`), seperti sebelumnya.
+  Token lama tanpa klaim `sid` tidak menjadi heartbeat.
 
 ## Dashboard
 
@@ -166,16 +210,20 @@ Parameter daftar yang berlaku umum: `page`, `perPage` (maks 100), `search`,
 | GET | `/api/classes/{id}/students` | GURU/ADMIN | Roster kelas (dipakai wizard quiz saat memilih siswa individu). |
 | POST / DELETE | `/api/classes/{id}/students` | ADMIN | Daftarkan `{ studentIds: number[], replaceExisting? }` (id = id tabel `siswa`; default `replaceExisting=true` memindah dari kelas lain di tahun ajaran sama), keluarkan via `?studentId=`. |
 
-Mata pelajaran (`/api/subjects`) dan `classrooms` **tidak ada lagi** —
-digantikan `classes` (per tahun ajaran) dan kelompok bank soal
-`question-groups`.
+`classrooms` **tidak ada lagi** — digantikan `classes` (per tahun ajaran).
+Mata pelajaran kembali sebagai master data **read-only** `GET /api/subjects`
+(diisi seeder) yang menempel pada kelompok soal lewat `question_groups.subject_id`
+(nullable). Quiz tidak menyimpan mapel sendiri: field `subjects` pada respons
+quiz diturunkan dari snapshot soal → soal bank → kelompok → mapel (daftar unik,
+kosong bila tidak ada; soal bank yang sudah dihapus tidak berkontribusi).
 
 ## Bank soal
 
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
-| GET / POST | `/api/question-groups` | GURU/ADMIN | Daftar & buat kelompok soal. |
-| GET / PATCH / DELETE | `/api/question-groups/{id}` | GURU/ADMIN (modify: pemilik/admin) | Detail, ubah `{ title?, description?, status? }`, hapus (409 bila masih berisi soal — arsipkan via `status: "archived"`). |
+| GET | `/api/subjects` | GURU/ADMIN | Daftar mata pelajaran `[{ id, name }]` (master dari seeder, read-only). |
+| GET / POST | `/api/question-groups` | GURU/ADMIN | Daftar & buat kelompok soal (`subjectId` opsional). |
+| GET / PATCH / DELETE | `/api/question-groups/{id}` | GURU/ADMIN (modify: pemilik/admin) | Detail, ubah `{ title?, description?, status?, subjectId? }`, hapus (409 bila masih berisi soal — arsipkan via `status: "archived"`). |
 | GET | `/api/questions` | GURU/ADMIN | Daftar + pencarian isi soal, filter `groupId`, `type`. |
 | POST | `/api/questions` | GURU/ADMIN | Buat soal beserta opsinya. |
 | GET | `/api/questions/{id}` | GURU/ADMIN | Detail soal termasuk kunci jawaban. |
@@ -264,6 +312,10 @@ langsung (`studentId`, id tabel `siswa`).
 Status quiz: `draft` → `scheduled` → `ongoing` → `completed`, dengan `cancelled`
 sebagai jalur keluar. Semua lowercase.
 
+Quiz baru otomatis dikaitkan ke **tahun ajaran aktif** saat dibuat
+(`quizzes.academic_year_id`, nullable; quiz lama diisi tahun ajaran aktif oleh
+migrasi). Nilai ini menjadi "periode" pada riwayat siswa.
+
 ### Validasi bentrok jadwal
 
 Saat create, PATCH, maupun publish, server menolak jadwal yang beririsan dengan
@@ -350,6 +402,7 @@ sheet sebagai tabel (generator PDF minimal tanpa dependensi,
 |---|---|---|---|
 | GET | `/api/student/quizzes` | SISWA | Daftar kepesertaan quiz miliknya beserta `action` yang disarankan. |
 | POST | `/api/student/participants/{id}/join` | SISWA | Masuk ruang tunggu (`invited` → `joined`). |
+| GET | `/api/student/participants/{id}/waiting-room` | SISWA | Ruang tunggu sisi siswa: info quiz + daftar peserta (nama & sudah bergabung saja). |
 | POST | `/api/student/participants/{id}/start` | SISWA | Mulai mengerjakan (`joined` → `in_progress`, baris jawaban dibuat). |
 | GET | `/api/student/participants/{id}/questions` | SISWA | Ambil soal (tanpa kunci jawaban). |
 | POST | `/api/student/participants/{id}/answers` | SISWA | Autosave jawaban, mendukung batch. |
@@ -379,6 +432,29 @@ lalu `join` → tunggu Start guru → `start` → kerjakan.
 7. `POST .../heartbeat` tiap 15 detik — mengembalikan `remainingSeconds` dari
    jam server (deadline = `scheduledEndAt` quiz, bukan durasi individual).
 8. `POST .../submit` untuk mengumpulkan; `GET .../result` untuk melihat hasil.
+
+### Durasi & sumber waktu
+
+Tidak ada field durasi. Klien menampilkan:
+
+- **Sebelum quiz dimulai** (detail/ruang tunggu): *estimasi* durasi =
+  `quiz.scheduledEndAt − quiz.scheduledStartAt`.
+- **Selama ujian**: hanya `remainingSeconds` dari heartbeat (jam server).
+  Jangan menghitung mundur dari durasi lokal; antar-heartbeat cukup
+  interpolasi lokal lalu koreksi pada heartbeat berikutnya.
+
+Semantik kolom (terverifikasi di kode):
+
+- `quizzes.started_at` = saat guru menekan Start
+  (`POST /api/quizzes/{id}/start`).
+- `quiz_participants.started_at` = saat attempt peserta dimulai (batch saat
+  guru Start, atau `POST .../participants/{id}/start` bagi yang menyusul).
+- `remainingSeconds = scheduledEndAt − now` — **tidak** bergantung pada
+  `started_at`.
+
+**Risiko:** bila guru memulai terlambat (atau siswa menyusul), waktu efektif
+siswa memendek karena deadline tetap `scheduledEndAt`. Sebaliknya Start
+sebelum `scheduledStartAt` diizinkan dan memperpanjang waktu efektif.
 
 ### Format pelanggaran
 
@@ -543,6 +619,7 @@ setelah migrasi skema — pakai daftar ini sebagai sprint checklist:
 | `UNPROCESSABLE` | 422 | Kondisi bisnis menolak (quiz belum mulai, jendela lewat, berkas salah) |
 | `RATE_LIMITED` | 429 | Melebihi batas laju; pesan memuat detik tunggu |
 | `SIGNATURE_INVALID` | 401 | Tanda tangan HMAC salah/kedaluwarsa/replay (hanya saat penegakan diaktifkan) |
+| `SESSION_ACTIVE` | 409 | Login siswa ditolak: akun masih aktif di perangkat lain (`details.retryAfterSeconds`) |
 | `PAYLOAD_TOO_LARGE` | 413 | Body JSON > 1 MB (atau > `SIGNATURE_MAX_BODY_BYTES` untuk payload bertanda tangan; violations 128 KB) |
 | `INTERNAL_ERROR` | 500 | Kesalahan tak terduga; pesan generik, detail hanya di log server |
 
@@ -621,7 +698,9 @@ dummy), `403` akun `inactive`, `429`.
 ```
 Refresh token = JWT yang membungkus `{id auth_sessions}.{opaque}` (jti); nilai
 opaque disimpan sebagai hash SHA-256. Gunakan access sebagai
-`Authorization: Bearer <token>`.
+`Authorization: Bearer <token>`. Access token membawa klaim `sid` (id
+`auth_sessions`). Siswa: bisa `409 SESSION_ACTIVE` — lihat "Satu sesi aktif per
+siswa".
 
 ### POST /api/auth/refresh — PUBLIK
 ```jsonc
@@ -630,6 +709,18 @@ opaque disimpan sebagai hash SHA-256. Gunakan access sebagai
 200 `{ "tokens": { … } }` — pasangan baru. Rotasi: baris `auth_sessions` lama
 dicabut & ditandai `replaced_by_id`. Token terpakai dikirim ulang → dianggap
 curian: **seluruh** refresh token user dicabut, `401`. Nonaktif user → `403`.
+Pengecualian: baris yang dicabut karena sesi siswa diganti perangkat lain /
+direset guru-admin (`auth_sessions.revoke_reason`) dibalas
+`401 { details: { reason: "superseded" | "reset" } }` tanpa mencabut sesi lain.
+
+### POST /api/users/{id}/reset-session — GURU/ADMIN
+Tanpa body. Hanya untuk akun siswa (`422` selain itu, `404` bila tidak ada).
+Mencabut seluruh sesi cookie & refresh token siswa (alasan `reset`).
+```jsonc
+{ "message": "Sesi login siswa telah direset", "revokedSessions": 2 }
+```
+Dicatat di audit `auth.session_reset`. Penolakan login sesi ganda dicatat
+sebagai `auth.login_session_active`.
 
 ### POST /api/auth/logout — SEMUA
 Body opsional; jalur cookie logout tetap membersihkan cookie meski CSRF gagal
@@ -650,9 +741,14 @@ Body opsional; jalur cookie logout tetap membersihkan cookie meski CSRF gagal
   "role": "siswa", "mustChangePassword": true,
   "nis": "20251010", "nip": null,
   "classes": [ { "id": 2, "name": "7A", "status": "active" } ],   // [] utk guru/admin
+  "agama": "Islam",            // hanya siswa ybs; null utk role lain / belum diisi
+  "academicYear": { "id": 1, "name": "2025/2026" },   // tahun ajaran AKTIF; null utk non-siswa
   "authStrategy": "jwt"        // "jwt" | "session"
 } }
 ```
+`agama` adalah data sensitif: hanya keluar di sini (milik siswa sendiri) dan di
+`GET /api/users/{id}` untuk admin — tidak pernah di daftar pengguna, daftar
+peserta, ruang tunggu, monitor, maupun audit log.
 
 ### POST /api/auth/forgot-password — PUBLIK
 `{ "identifier": "…" }` — **selalu** 200 dengan pesan generik (anti
@@ -713,9 +809,10 @@ Filter query: `role` (`admin|guru|siswa`), `classId` (integer),
 ### POST /api/users — ADMIN
 Body mengikuti role:
 ```jsonc
-// siswa: nis wajib, classId (id tabel classes) opsional
+// siswa: nis wajib, classId (id tabel classes) & agama opsional
 { "role": "siswa", "name": "Andi Pratama", "nis": "20251234",
-  "password": "Siswa#12345", "classId": 3 }
+  "password": "Siswa#12345", "classId": 3, "agama": "Islam" }
+// agama: Islam | Kristen | Katolik | Hindu | Buddha | Khonghucu | Kepercayaan (hanya siswa)
 // guru/admin: nip wajib
 { "role": "guru", "name": "Budi Santoso", "nip": "198503152010011002",
   "email": "budi@smpn5.sch.id", "password": "Guru#12345" }
@@ -724,9 +821,10 @@ Body mengikuti role:
 
 ### GET/PATCH/DELETE /api/users/{id}
 - GET — ADMIN. Detail (+ `mustChangePw`, `lastLoginAt`, `deactivatedAt`,
-  `classes` dengan `academicYearId`).
+  `classes` dengan `academicYearId`, `agama` untuk siswa).
 - PATCH — ADMIN. Field whitelist: `name, username, email, phone, gender,
-  avatarUrl, nis, nip, classId, status, password`. `classId` = re-enroll penuh
+  avatarUrl, nis, nip, classId, agama, status, password` (`agama` hanya
+  berlaku untuk siswa; `null` = kosongkan). `classId` = re-enroll penuh
   (siswa dipindah ke satu kelas, `null` = keluar); `status: "inactive"` →
   session & refresh token dicabut. Tidak bisa menonaktifkan/menghapus diri
   sendiri (`422`). Ganti password hanya mengubah hash — pencabutan otomatis
@@ -799,10 +897,12 @@ ajaran yang sama sebelum didaftarkan.
 // list item
 { "id": 1, "title": "Matematika Bab 1 — Bilangan", "description": null,
   "status": "active", "createdAt": "…",
-  "creator": { "id": 3, "name": "Budi Santoso" }, "questionCount": 15 }
-// POST { "title": "…", "description": "…" } → 201 { id, title, description, status }
+  "creator": { "id": 3, "name": "Budi Santoso" }, "questionCount": 15,
+  "subjectId": 4, "subject": { "id": 4, "name": "Matematika" } }   // subject null bila belum diset
+// POST { "title": "…", "description": "…", "subjectId": 4 } → 201 { id, title, description, status, subjectId, subject }
 ```
-PATCH `{ title?, description?, status? (active|archived) }`. DELETE hanya untuk
+PATCH `{ title?, description?, status? (active|archived), subjectId? (null = lepas) }`.
+`subjectId` yang tidak ada → `422 UNPROCESSABLE`. DELETE hanya untuk
 kelompok kosong — `409` bila masih berisi soal (arsipkan saja via `status`).
 
 ### GET /api/questions — GURU/ADMIN
@@ -870,6 +970,8 @@ GET — pemilik/admin; detail:
   "targets": [ { "id": 5, "classId": 2, "studentId": null,
                  "class": { "id": 2, "name": "7A" },
                  "student": null } ],
+  "questionCount": 1,
+  "subjects": [ { "id": 4, "name": "Matematika" } ],
   "questions": [ { "id": 40, "sourceQuestionId": 1, "questionOrder": 1,
                    "type": "multiple_choice", "content": "…", "points": 1 } ] }
 ```
@@ -1095,20 +1197,48 @@ Array kepesertaan (baris dibuat saat publish — tanpa join code):
 ```jsonc
 [ { "participantId": 501, "status": "invited", "score": null,
     "joinedAt": null, "startedAt": null, "submittedAt": null, "kickReason": null,
+    "violationCount": 0,  // total peringatan tercatat (kartu riwayat)
     "action": "join",     // join | wait | continue | view_result | locked
     "quiz": { "id": 12, "title": "…", "description": null, "status": "scheduled",
               "scheduledStartAt": "…", "scheduledEndAt": "…",
-              "maxViolations": 3, "showResultToStudent": true, "passingScore": 70 } } ]
+              "maxViolations": 3, "showResultToStudent": true, "passingScore": 70,
+              "questionCount": 5,
+              "totalPoints": 100,                    // jumlah bobot poin soal
+              "teacherName": "Siti Rahmawati",       // pembuat quiz
+              "subjects": [ { "id": 4, "name": "Matematika" } ],
+              "academicYear": { "id": 1, "name": "2025/2026" } } } ]   // periode; null bila tak terkait
 ```
+Endpoint ini sekaligus sumber **riwayat** siswa: filter item selesai
+(`action: "view_result"`/`"locked"`) dan kelompokkan per periode
+`quiz.academicYear`. Rata-rata nilai dihitung di klien dari `score` (abaikan
+`null` = belum dinilai).
 `action`: `join` (invited), `wait` (joined tapi quiz belum ongoing),
 `continue` (joined saat ongoing / in_progress), `view_result`
 (submitted/timed_out), `locked` (kicked/terminated/absent).
+
+**Kerahasiaan skor (berlaku di daftar ini, `/submit`, dan `/result`):** `score`
+siswa bernilai `null` sampai quiz selesai (`completed`/`endedAt` terisi) **dan**
+guru mengizinkan (`showResultToStudent`) — aturan yang sama dengan `canReview`.
+Monitor/hasil guru tidak terpengaruh.
 
 ### POST /api/student/participants/{participantId}/join — SISWA
 Tanpa body (atau `{}`). `invited` → `joined`, merekam `joinedAt` + IP/UA.
 Respons `{ "id": 501, "status": "joined", "joinedAt": "…" }`.
 Quiz `completed|cancelled` → `409 "Ujian ini sudah berakhir"`; sudah bergabung →
 `409`. Peserta milik siswa lain → `404`.
+
+### GET /api/student/participants/{participantId}/waiting-room — SISWA (milik sendiri; polling)
+```jsonc
+{ "quiz": { "id": 12, "title": "…", "status": "scheduled",
+            "scheduledStartAt": "…", "scheduledEndAt": "…" },
+  "counts": { "joined": 10, "total": 30 },
+  "participants": [ { "name": "Andi Pratama", "joined": true },
+                    { "name": "Bella Wijaya", "joined": false } ] }   // urut nama
+```
+Hanya pemilik `participantId` (404 selain itu), hanya peserta quiz yang sama.
+Sengaja minimal — tanpa id, NIS, kelas, status detail, atau data pribadi lain.
+`joined` = pernah bergabung (`joinedAt` terisi). Deteksi guru menekan Start
+tetap lewat polling `GET /api/student/quizzes` sampai `action: "continue"`.
 
 ### POST /api/student/participants/{participantId}/start — SISWA
 Memulai attempt: quiz harus `ongoing` (`422` "Ujian belum dimulai oleh
@@ -1144,9 +1274,13 @@ Satu atau banyak (≤ 200); hanya meng-UPDATE baris jawaban yang sudah dibuat sa
                { "quizQuestionId": 42, "answerText": "Jawaban esai…" } ] }
 // respons
 { "saved": 2, "rejected": 0,     // rejected = quizQuestionId tak dikenal
-  "score": 60.0 }                // skor berjalan setelah recompute
+  "answeredCount": 10,           // soal terjawab pada attempt ini
+  "remainingSeconds": 1799 }     // sisa waktu menurut jam server
 ```
-Penilaian server-side: MC dinilai seketika dari snapshot opsi; esai disimpan
+Respons **hanya mengonfirmasi penyimpanan** — tidak ada skor, benar/salah,
+maupun kunci selama ujian (field `score` lama dihapus; satu-satunya konsumen
+web tidak membacanya). Penilaian server-side: MC dinilai seketika dari snapshot
+opsi dan skor berjalan tetap dihitung untuk monitor guru; esai disimpan
 mentah (`isCorrect/pointsAwarded` tetap NULL sampai grading). Ditolak `409`
 bila status bukan `in_progress` atau quiz sudah selesai/jendela lewat.
 
@@ -1156,11 +1290,19 @@ Batch `{ "violations": [ … ] }` (1-50, body ≤ 128 KB); lihat bagian
 ```jsonc
 // respons
 { "recorded": 1,          // duplikat clientEventId => 0, tanpa error
+  "ignored": 0,           // event APP_BACKGROUND di bawah toleransi (tidak dicatat/dihitung)
   "violationCount": 3,
   "terminated": true }    // => status peserta "terminated", kirim SSE participant.terminated
 ```
 Status selain `joined|in_progress` → `409`; `typeCode` tak dikenal → `422`
 dengan `details.typeCode`.
+
+**Toleransi keluar aplikasi (server):** event `APP_BACKGROUND` yang membawa
+`durationMs` < `APP_EXIT_TOLERANCE_MS` (default 2000) diabaikan — tidak
+dicatat, tidak menambah hitungan, dilaporkan di `ignored`. Klien mobile mengirim
+jeda apa adanya (termasuk jeda setelah aplikasi ditutup paksa) dan server yang
+memutuskan. Event tanpa `durationMs` tetap dicatat seperti sebelumnya.
+Idempotensi memakai `clientEventId` (sudah didukung; tidak perlu kunci baru).
 
 ### POST /api/student/participants/{participantId}/heartbeat — SISWA
 Tanpa body.
@@ -1178,7 +1320,7 @@ respons membawa status final.
 { "answers": [ { "quizQuestionId": 42, "answerText": "…" } ] }
 // respons
 { "status": "submitted",     // "timed_out" bila dikirim setelah jendela lewat
-  "score": 86.67,            // null selama esai belum dinilai
+  "score": null,             // null selama quiz belum selesai/tidak diizinkan, atau esai belum dinilai
   "submittedAt": "…" }
 ```
 Sudah `submitted|timed_out` → `409`; status lain selain `in_progress` → `409`.
@@ -1192,10 +1334,14 @@ Gerbang: pembahasan + kunci (`review`) hanya keluar bila quiz sudah selesai
 ```jsonc
 { "participant": { "id": 501, "status": "submitted", "score": 86.67,
                    "isPassed": true, "submittedAt": "…",
-                   "violationCount": 2, "kickReason": null },
+                   "violationCount": 2, "kickReason": null,
+                   "startedAt": "…",
+                   "lastViolation": { "typeCode": "APP_BACKGROUND", "label": "Aplikasi pindah ke latar belakang",
+                                      "occurredAt": "…" } },   // null bila tidak ada
   "quiz": { "id": 12, "title": "…", "status": "completed", "endedAt": "…",
             "scheduledEndAt": "…", "passingScore": 70,
-            "showResultToStudent": true },
+            "showResultToStudent": true,
+            "subjects": [ { "id": 4, "name": "Matematika" } ] },
   "canReview": true,
   "items": [ { "position": 1, "type": "multiple_choice", "content": "…",
                "points": 1, "selectedOptionLabel": "B", "answerText": null,
@@ -1206,8 +1352,10 @@ Gerbang: pembahasan + kunci (`review`) hanya keluar bila quiz sudah selesai
                                         { "optionLabel": "B", "optionText": "42",
                                           "isCorrect": true } ] } } ] }
 ```
-Saat `canReview: false`, `review` per item `null` — soal dan jawaban siswa
-tetap tampil, tetapi kunci & pembahasan belum dibuka. `score`/`isPassed` `null`
+Saat `canReview: false`, `review`, `isCorrect`, dan `pointsAwarded` per item
+bernilai `null` — soal dan jawaban siswa tetap tampil, tetapi benar/salah,
+poin per soal, kunci, dan pembahasan belum dibuka; `participant.score` dan
+`isPassed` juga `null`. Saat `canReview: true`, `score`/`isPassed` `null`
 artinya penilaian belum final (esai menunggu grading).
 
 ## Event SSE

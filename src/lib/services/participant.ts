@@ -173,6 +173,20 @@ export async function closeExpiredParticipants(client: Tx, quizId: number): Prom
   await recomputeScoresBatch(client, quizId);
 }
 
+/**
+ * Siswa boleh melihat hasil (skor, benar/salah, kunci) hanya bila quiz sudah
+ * selesai DAN guru mengizinkan (show_result_to_student). Dipakai seragam oleh
+ * daftar quiz siswa, submit, dan result agar skor tidak bocor selama ujian.
+ */
+export function studentCanSeeResult(quiz: {
+  status: string;
+  endedAt: Date | null;
+  showResultToStudent: boolean;
+}): boolean {
+  const quizDone = quiz.status === 'completed' || quiz.endedAt !== null;
+  return quizDone && quiz.showResultToStudent;
+}
+
 /** Kepemilikan peserta: hanya siswa pemilik baris yang boleh mengakses. */
 export async function assertOwnParticipant(
   client: Tx,

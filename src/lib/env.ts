@@ -46,6 +46,21 @@ export const env = {
   get sessionIdleTimeoutMinutes() {
     return int('SESSION_IDLE_TIMEOUT_MINUTES', 120);
   },
+  /**
+   * Satu sesi aktif per siswa: sesi dianggap aktif bila ada aktivitas
+   * (request terautentikasi / heartbeat) dalam jendela ini. Setelah lewat,
+   * login dari perangkat lain diizinkan dan sesi lama dicabut.
+   */
+  get studentSessionIdleSeconds() {
+    return int('STUDENT_SESSION_IDLE_SECONDS', 300, 30);
+  },
+  /**
+   * Toleransi keluar aplikasi (ms): event APP_BACKGROUND dengan durationMs di
+   * bawah nilai ini diabaikan server (tidak dicatat, tidak dihitung). PRD OQ-02.
+   */
+  get appExitToleranceMs() {
+    return int('APP_EXIT_TOLERANCE_MS', 2000, 0);
+  },
   get passwordResetTtlMinutes() {
     return int('PASSWORD_RESET_TTL_MINUTES', 60);
   },

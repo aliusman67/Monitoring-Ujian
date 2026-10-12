@@ -22,6 +22,21 @@ const prisma = new PrismaClient();
 
 const ACADEMIC_YEAR = '2025/2026';
 
+const SUBJECTS = [
+  'Pendidikan Agama dan Budi Pekerti',
+  'Pendidikan Pancasila',
+  'Bahasa Indonesia',
+  'Matematika',
+  'Ilmu Pengetahuan Alam',
+  'Ilmu Pengetahuan Sosial',
+  'Bahasa Inggris',
+  'Pendidikan Jasmani, Olahraga, dan Kesehatan',
+  'Informatika',
+  'Seni Budaya',
+  'Prakarya',
+  'Muatan Lokal',
+];
+
 async function main() {
   const adminUsername = process.env.SEED_ADMIN_USERNAME ?? 'admin';
   const adminEmail = process.env.SEED_ADMIN_EMAIL ?? 'admin@smpn5.sch.id';
@@ -48,6 +63,13 @@ async function main() {
       update: { label: type.label, category: type.category },
       create: type,
     });
+  }
+
+  // --- Mata pelajaran (master; tidak ada CRUD di dashboard) ----------------
+  const subjectIds: Record<string, number> = {};
+  for (const name of SUBJECTS) {
+    const subject = await prisma.subject.upsert({ where: { name }, update: {}, create: { name } });
+    subjectIds[name] = subject.id;
   }
 
   // --- Tahun ajaran --------------------------------------------------------
@@ -166,7 +188,13 @@ async function main() {
         title: 'Matematika',
         description: 'Bank soal matematika kelas 7 — bilangan bulat dan bangun datar',
         createdBy: author.id,
+        subjectId: subjectIds['Matematika'],
       },
+    });
+  } else if (group.subjectId === null) {
+    group = await prisma.questionGroup.update({
+      where: { id: group.id },
+      data: { subjectId: subjectIds['Matematika'] },
     });
   }
 
@@ -271,6 +299,7 @@ async function main() {
     scheduledQuiz = await prisma.quiz.create({
       data: {
         createdBy: author.id,
+        academicYearId: year.id,
         title: scheduledTitle,
         description: 'Latihan bilangan bulat dan bangun datar',
         scheduledStartAt: start,
@@ -328,6 +357,7 @@ async function main() {
     const completed = await prisma.quiz.create({
       data: {
         createdBy: author.id,
+        academicYearId: year.id,
         title: completedTitle,
         description: 'Fixture riwayat: sudah selesai dan dinilai',
         scheduledStartAt: start,

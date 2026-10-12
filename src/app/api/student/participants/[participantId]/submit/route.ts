@@ -6,6 +6,7 @@ import {
   assertOwnParticipant,
   finalizeParticipant,
   recomputeParticipantScore,
+  studentCanSeeResult,
 } from '@/lib/services/participant';
 import { saveAnswers } from '@/lib/services/answers';
 import { publish } from '@/lib/services/event-bus';
@@ -41,7 +42,12 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
 
   const participant = await prisma.quizParticipant.findUniqueOrThrow({
     where: { id: participantId },
-    select: { id: true, status: true, quizId: true, quiz: { select: { scheduledEndAt: true, status: true } } },
+    select: {
+      id: true,
+      status: true,
+      quizId: true,
+      quiz: { select: { scheduledEndAt: true, status: true, endedAt: true, showResultToStudent: true } },
+    },
   });
   if (participant.status === 'submitted' || participant.status === 'timed_out') {
     throw ApiError.conflict('Jawaban Anda sudah terkumpul');
@@ -80,5 +86,10 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     request,
   });
 
-  return ok({ status: finalStatus, score, submittedAt: now });
+  // Skor hanya dibuka bila quiz sudah selesai & guru mengizinkan.
+  return ok({
+    status: finalStatus,
+    score: studentCanSeeResult(participant.quiz) ? score : null,
+    submittedAt: now,
+  });
 });

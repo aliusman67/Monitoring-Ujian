@@ -39,6 +39,13 @@ login() { # login <jar> <identifier> <password>
 echo "== auth =="
 LOGIN_G="$(login "$JAR_G" admin 'Admin#12345')"
 check "login admin" "$(jq -r '.data.user.role' <<<"$LOGIN_G")" "admin"
+
+# Satu sesi aktif per siswa: bersihkan sesi siswa uji dari putaran sebelumnya.
+for NIS in 20251010 20251011 20251012 20251013; do
+  UID_SISWA="$(api "$JAR_G" GET "/api/users?role=siswa&search=$NIS" | jq -r '.data[0].id')"
+  api "$JAR_G" POST "/api/users/$UID_SISWA/reset-session" '{}' >/dev/null
+done
+
 LOGIN_S1="$(login "$JAR_S1" 20251010 'Siswa#12345')"
 check "login siswa1" "$(jq -r '.data.user.role' <<<"$LOGIN_S1")" "siswa"
 login "$JAR_S2" 20251011 'Siswa#12345' >/dev/null
@@ -52,8 +59,12 @@ NOCSRF="$(curl -s -b "$JAR_G" -X POST "$BASE/api/academic-years" -H 'content-typ
 check "mutasi tanpa csrf ditolak" "$(jq -r '.error.code' <<<"$NOCSRF")" "FORBIDDEN"
 
 echo "== jalur mobile: token + refresh + reuse detection =="
-TOKEN_RESP="$(curl -s -X POST "$BASE/api/auth/token" -H 'content-type: application/json' \
+# siswa1 masih aktif lewat cookie web -> login kedua (perangkat lain) ditolak.
+DUP="$(curl -s -X POST "$BASE/api/auth/token" -H 'content-type: application/json' \
   -d '{"identifier":"20251010","password":"Siswa#12345","deviceId":"smoke-device"}')"
+check "login kedua siswa ditolak (sesi aktif)" "$(jq -r '.error.code' <<<"$DUP")" "SESSION_ACTIVE"
+TOKEN_RESP="$(curl -s -X POST "$BASE/api/auth/token" -H 'content-type: application/json' \
+  -d '{"identifier":"20251013","password":"Siswa#12345","deviceId":"smoke-device"}')"
 ACCESS="$(jq -r '.data.tokens.accessToken' <<<"$TOKEN_RESP")"
 REFRESH1="$(jq -r '.data.tokens.refreshToken' <<<"$TOKEN_RESP")"
 check "token issued" "$([ -n "$ACCESS" ] && [ "$ACCESS" != null ] && echo yes)" "yes"

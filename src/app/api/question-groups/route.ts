@@ -3,6 +3,7 @@ import { buildPageMeta, created, handle, paginated, parseBody, parseQuery } from
 import { requireStaff } from '@/lib/auth';
 import { createQuestionGroupSchema, listQuestionGroupsSchema } from '@/lib/validators/question';
 import { writeAudit } from '@/lib/audit';
+import { assertSubjectExists } from '@/lib/services/subjects';
 import type { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
@@ -26,8 +27,10 @@ export const GET = handle(async (request: Request) => {
         title: true,
         description: true,
         status: true,
+        subjectId: true,
         createdAt: true,
         creator: { select: { id: true, name: true } },
+        subject: { select: { id: true, name: true } },
         _count: { select: { questions: true } },
       },
       orderBy: { createdAt: 'desc' },
@@ -46,10 +49,23 @@ export const GET = handle(async (request: Request) => {
 export const POST = handle(async (request: Request) => {
   const auth = await requireStaff(request);
   const body = await parseBody(request, createQuestionGroupSchema);
+  await assertSubjectExists(body.subjectId);
 
   const group = await prisma.questionGroup.create({
-    data: { title: body.title, description: body.description, createdBy: auth.user.id },
-    select: { id: true, title: true, description: true, status: true },
+    data: {
+      title: body.title,
+      description: body.description,
+      subjectId: body.subjectId ?? null,
+      createdBy: auth.user.id,
+    },
+    select: {
+      id: true,
+      title: true,
+      description: true,
+      status: true,
+      subjectId: true,
+      subject: { select: { id: true, name: true } },
+    },
   });
 
   writeAudit({

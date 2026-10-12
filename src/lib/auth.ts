@@ -3,6 +3,7 @@ import { ApiError } from './http';
 import { verifyAccessToken } from './jwt';
 import { assertCsrf, resolveSession, type SessionUser } from './session';
 import { RoleName, STAFF_ROLES } from './roles';
+import { touchStudentAuthSession } from './services/student-session';
 
 /**
  * Resolver auth terpadu untuk kedua jalur:
@@ -19,6 +20,8 @@ export interface AuthContext {
   user: SessionUser;
   strategy: AuthStrategy;
   sessionId?: string;
+  /** id auth_sessions penerbit access token (klaim `sid`), bila ada. */
+  authSessionId?: number;
 }
 
 /**
@@ -108,7 +111,14 @@ async function fromBearer(request: Request): Promise<AuthContext | null> {
   const user = await loadBearerUser(userId);
   if (!user) return null;
 
-  return { strategy: 'jwt', user };
+  // Satu sesi aktif per siswa: tiap request ber-`sid` menjadi heartbeat sesi,
+  // dan token dari sesi yang dicabut (logout/reset/sesi ganda) langsung ditolak.
+  const sid = typeof claims.sid === 'number' && Number.isInteger(claims.sid) ? claims.sid : undefined;
+  if (sid !== undefined && user.role === RoleName.STUDENT) {
+    if (!(await touchStudentAuthSession(sid, user.id))) return null;
+  }
+
+  return { strategy: 'jwt', user, authSessionId: sid };
 }
 
 /** Mengembalikan konteks auth, atau null jika request anonim. */

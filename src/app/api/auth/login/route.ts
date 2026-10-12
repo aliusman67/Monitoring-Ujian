@@ -2,9 +2,15 @@ import { prisma } from '@/lib/prisma';
 import { ApiError, clientIp, handle, ok, parseBody, userAgent } from '@/lib/http';
 import { verifyPassword } from '@/lib/crypto';
 import { loginSchema } from '@/lib/validators/auth';
-import { createSession } from '@/lib/session';
+import { createSession, resolveSession } from '@/lib/session';
 import { rateLimit, rateLimitIp, resetRateLimit } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
+import { RoleName } from '@/lib/roles';
+import {
+  assertNoOtherActiveSession,
+  supersedeOtherSessions,
+  withStudentLoginLock,
+} from '@/lib/services/student-session';
 
 export const dynamic = 'force-dynamic';
 
@@ -68,11 +74,38 @@ export const POST = handle(async (request: Request) => {
     throw ApiError.forbidden('Akun Anda telah dinonaktifkan. Hubungi administrator');
   }
 
-  const session = await createSession({
-    userId: user.id,
-    userAgent: userAgent(request),
-    ipAddress: ip,
-  });
+  const openSession = () =>
+    createSession({
+      userId: user.id,
+      userAgent: userAgent(request),
+      ipAddress: ip,
+    });
+
+  // Siswa: satu sesi aktif (lihat services/student-session). Guru/admin tetap.
+  const session =
+    user.role.name === RoleName.STUDENT
+      ? await withStudentLoginLock(user.id, async (tx) => {
+          // Cookie session milik akun yang sama di browser ini = perangkat sama.
+          const current = await resolveSession().catch(() => null);
+          const cookieSessionId = current?.user.id === user.id ? current.sessionId : undefined;
+          try {
+            await assertNoOtherActiveSession(tx, user.id, { cookieSessionId });
+          } catch (error) {
+            writeAudit({
+              actorId: user.id,
+              action: 'auth.login_session_active',
+              entityType: 'user',
+              entityId: user.id,
+              metadata: { strategy: 'session' },
+              request,
+            });
+            throw error;
+          }
+          const created = await openSession();
+          await supersedeOtherSessions(tx, user.id, { cookieSessionId: created.sessionId });
+          return created;
+        })
+      : await openSession();
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
 
