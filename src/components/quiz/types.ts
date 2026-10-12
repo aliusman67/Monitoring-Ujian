@@ -200,6 +200,39 @@ export interface ClassStudent {
   gender?: string | null;
 }
 
+/**
+ * GET /api/quizzes/{id}/export/preview — model dokumen ekspor. Bentuk ini
+ * cermin klien dari `ExportDoc` di src/lib/services/quiz-export-doc.ts;
+ * pratinjau merendernya apa adanya dan endpoint /export menserialisasi objek
+ * yang sama, jadi berkas unduhan identik dengan pratinjau.
+ */
+export interface ExportDocView {
+  fileNameBase: string;
+  reportId: string;
+  titleLine: string;
+  identityLine: string;
+  scheduleLine: string;
+  meta: Array<{ label: string; value: string }>;
+  aggregates: Array<{ label: string; value: string }>;
+  aggregateNote: string;
+  tableNote: string;
+  table: { header: string[]; rows: Array<Array<string | number>> };
+  rankTable: { header: string[]; rows: Array<Array<string | number>> };
+  activityTable: { header: string[]; rows: Array<Array<string | number>> };
+  activityNote: string;
+  selectedActivity: { heading: string; summaryLine: string; events: string[] } | null;
+  ringkasan: Array<{ bagian: string; nilai: string }>;
+  signature: Array<{ label: string; value: string }>;
+  footerLeft: string;
+  xlsxAoa: Array<Array<string | number | null>>;
+  xlsxMerges: Array<{ r: number; c: number; r2: number; c2: number }>;
+  xlsxCols: number[];
+  csvRaw: string;
+  csvHeader: string[];
+  csvColumnCount: number;
+  csvRowCount: number;
+}
+
 /** GET /api/quizzes/{id}/report — "Detail Riwayat Quiz" (matriks pelanggaran). */
 export interface ReportColumn {
   code: string;
@@ -210,6 +243,8 @@ export interface ReportColumn {
 
 export interface ReportRow {
   participantId: number;
+  /** Peringkat 1-based (nilai desc, null terakhir). */
+  rank: number;
   name: string;
   nis: string;
   className: string | null;
@@ -217,6 +252,9 @@ export interface ReportRow {
   score: number | null;
   total: number;
   counts: Record<string, number>;
+  /** Enam kolom aktivitas sesuai format ekspor (alih_tab … fokus). */
+  activity: Record<string, number>;
+  submittedAt?: string | null;
 }
 
 export interface ReportData {
@@ -229,6 +267,22 @@ export interface ReportData {
     endedAt?: string | null;
     teacherName?: string | null;
     classNames: string[];
+    participantCount: number;
+    questionCount: number;
+    /** Kelompok soal penyusun terbanyak ("Kelompok soal" pada desain). */
+    packetName?: string | null;
+    maxViolations: number;
+    randomizeQuestions: boolean;
+    randomizeAnswers: boolean;
+    passingScore: number;
+  };
+  stats: {
+    average: number | null;
+    highest: number | null;
+    completed: number;
+    stopped: number;
+    totalWarnings: number;
+    gradedCount: number;
   };
   columns: ReportColumn[];
   rows: ReportRow[];

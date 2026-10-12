@@ -378,8 +378,8 @@ masih `invited/joined/in_progress` belum boleh dinilai (`422`). Skor peserta
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
 | GET | `/api/quizzes/{id}/results` | GURU/ADMIN | Info quiz, `stats` (average/highest/lowest/passedCount), daftar peserta terurut skor desc. |
-| GET | `/api/quizzes/{id}/report` | GURU/ADMIN | Laporan aktivitas ujian: matriks pelanggaran per peserta per jenis + ringkasan alert/diblokir. |
-| GET | `/api/quizzes/{id}/export` | GURU/ADMIN | Unduh hasil. Query: `format` (`xlsx`/`csv`/`pdf`), `includeViolations`, `includeAnswers`. |
+| GET | `/api/quizzes/{id}/report` | GURU/ADMIN | Laporan aktivitas ujian: agregat nilai, baris peserta berperingkat + enam kolom aktivitas, matriks pelanggaran per jenis, ringkasan alert/diblokir. |
+| GET | `/api/quizzes/{id}/export` | GURU/ADMIN | Unduh laporan. Query: `format` (`xlsx`/`csv`/`pdf`), `includeViolations`, `includeAnswers`. XLSX 3 sheet (Hasil siswa/Ringkasan/Aktivitas), CSV ber-pemisah `;`. |
 
 Riwayat quiz memakai `GET /api/quizzes?status=completed`. Baris monitor
 membawa agregat pelanggaran dua bentuk: `violationTotals` (per jenis:
@@ -1162,33 +1162,81 @@ atomik; boleh menilai ulang kapan pun selama peserta tidak
 milik quiz (`404`).
 
 ### GET /api/quizzes/{id}/report — pemilik/admin
-Laporan "Detail Riwayat Quiz": matriks pelanggaran per peserta per jenis
-(hanya jenis yang benar-benar terjadi pada quiz ini, diurut katalog),
+Laporan "Detail Riwayat Quiz": agregat nilai, baris peserta berperingkat
+(lengkap dengan enam kolom aktivitas), matriks pelanggaran per jenis, dan
 ringkasan alert (`action=warning`) vs aktivitas diblokir (`action=terminated`).
+Angka agregat & baris peserta disusun `buildQuizReport`
+(`src/lib/services/quiz-report.ts`) — sumber yang sama dengan endpoint ekspor.
 ```jsonc
-{ "quiz": { "id": 12, "title": "…", "status": "completed",
+{ "quiz": { "id": 12, "createdBy": 3, "title": "…", "status": "completed",
             "scheduledStartAt": "…", "scheduledEndAt": "…", "endedAt": "…",
-            "teacherName": "Siti Rahmawati", "classNames": ["XI IPA 1"] },
+            "teacherName": "Siti Rahmawati", "classNames": ["XI IPA 1"],
+            "participantCount": 32, "questionCount": 5,
+            "packetName": "Fungsi Kuadrat", "maxViolations": 3,
+            "randomizeQuestions": true, "randomizeAnswers": true,
+            "passingScore": 70 },
+  "stats": { "average": 76.9, "highest": 100, "completed": 31, "stopped": 1,
+             "totalWarnings": 8, "gradedCount": 31 },
   "columns": [ { "code": "TAB_SWITCH", "label": "Pindah tab",
                  "category": "FOCUS", "count": 1 } ],
-  "rows": [ { "participantId": 501, "name": "Aditya Pratama", "nis": "20251001",
-              "className": "XI IPA 1", "status": "submitted", "score": 88,
-              "total": 1, "counts": { "TAB_SWITCH": 1 } } ],
+  "rows": [ { "participantId": 501, "rank": 1, "name": "Aditya Pratama",
+              "nis": "20251001", "className": "XI IPA 1", "status": "submitted",
+              "score": 88, "total": 1, "counts": { "TAB_SWITCH": 1 },
+              "activity": { "alih_tab": 1, "fullscreen": 0, "salin": 0,
+                            "tempel": 0, "klik_kanan": 0, "fokus": 0 },
+              "submittedAt": "…" } ],
   "summary": { "alerts": 4, "blocked": 3, "total": 7,
                "participantsWithAlerts": 2, "stoppedParticipants": 1,
                "completedParticipants": 31 } }
 ```
+Enam kunci `activity` tetap: `alih_tab, fullscreen, salin, tempel, klik_kanan,
+fokus` — dipetakan dari kode katalog di `src/lib/violation-activity.ts` (fokus =
+seluruh kategori FOCUS kecuali TAB_SWITCH).
 
 ### GET /api/quizzes/{id}/export — pemilik/admin
-Query: `format` (`xlsx` default | `csv` | `pdf`), `includeViolations` (`true` default),
-`includeAnswers` (`false` default) — ketiganya string `"true"/"false"`.
+Query: `format` (`xlsx` default | `csv` | `pdf`), `includeViolations` (`true`
+default), `includeAnswers` (`false` default) — ketiganya string `"true"/"false"`.
 Respons biner (`Content-Disposition: attachment`, nama berkas disanitasi).
-XLSX: sheet Ringkasan, Hasil, Pelanggaran, Jawaban (opsional); status memakai
-label Indonesia (`Mengerjakan`, `Dihentikan`, …). CSV: sheet Hasil saja; sel
-teks yang diawali `= + - @` diberi prefix `'` (anti formula injection).
-PDF: tabel per sheet (Ringkasan + Pelanggaran/Jawaban bila diminta) via
-generator minimal `src/lib/services/pdf.ts` — tanpa dependensi tambahan. Audit
-`quiz.export` dicatat.
+
+Kolom tabel peserta mengikuti format laporan yang disetujui: `Rank, NIS, Nama
+siswa, Kelas, Nilai, Beralih tab, Fullscreen, Salin, Tempel, Klik kanan, Fokus,
+Peringatan, Status` — status memakai label laporan (`Selesai`, `Dihentikan`,
+`Tidak hadir`, …).
+
+- **XLSX**: sheet `Hasil siswa` (baris judul "QUIZKAN | LAPORAN HASIL QUIZ",
+  baris identitas quiz+jadwal+perlindungan, blok agregat 4 metrik, lalu tabel
+  peserta), sheet `Ringkasan` (pasangan Bagian/Nilai), sheet `Aktivitas` (log
+  pelanggaran: Waktu, NIS, Peserta, Jenis, Kategori, Tindakan); `includeAnswers`
+  menambah sheet `Jawaban`. Berkas dibangun **exceljs** (bukan SheetJS) sehingga
+  benar-benar berhias: pita judul hijau tua berteks putih, baris identitas &
+  jadwal, blok agregat berlatar hijau muda, kepala tabel hijau berteks putih,
+  baris zebra, garis pemisah tipis, lebar kolom tetap, dan pane beku di bawah
+  kepala tabel — palet mengikuti tema aplikasi. Impor berkas & template tetap
+  memakai SheetJS (`src/lib/services/spreadsheet.ts`).
+- **CSV**: satu tabel header+baris peserta dengan **pemisah titik koma** —
+  locale id-ID memakai koma sebagai desimal, jadi koma tidak aman sebagai
+  pemisah. Sel teks yang diawali `= + - @` tetap diberi prefix `'`. Berkas teks
+  memang tidak punya hiasan; "template" CSV adalah struktur kolomnya, dan
+  hiasan hanya ada di halaman pratinjau.
+- **PDF**: A4 portrait berhias tema lewat generator minimal
+  `src/lib/services/pdf.ts` — pita kepala hijau tua (merek + "LAPORAN HASIL
+  QUIZ" + ID), judul hijau, kepala tabel hijau berteks putih, baris zebra, kaki
+  halaman beridentitas laporan + nomor halaman. Sebelum perbaikan, generator
+  tidak men-set warna teks setelah menggambar rect sehingga seluruh teks
+  terwarisi abu-abu terang dan laporan terbaca kosong.
+
+Audit `quiz.export` dicatat (jejak eksfiltrasi data nilai).
+
+### GET /api/quizzes/{id}/export/preview — pemilik/admin
+Mengembalikan **model dokumen ekspor** (`ExportDoc`, lihat
+`src/lib/services/quiz-export-doc.ts`) sebagai JSON: grid `xlsxAoa`, isi berkas
+CSV persis (`csvRaw` + `csvHeader` snake_case), proyeksi `rankTable`/
+`activityTable` untuk PDF, blok meta/agregat/ringkasan/tanda tangan, dan rincian
+aktivitas satu peserta terpilih. Halaman
+`/quizzes/{id}/export/preview?format=xlsx|csv|pdf` merender objek ini apa
+adanya, dan `/export` menserialisasi objek yang sama — jadi format berkas
+unduhan dijamin identik dengan pratinjau, bukan dua implementasi yang bisa
+menyimpang.
 
 ## Sisi siswa
 

@@ -141,7 +141,20 @@ export type ExportFormat = 'xlsx' | 'csv';
 
 export interface SheetDefinition {
   name: string;
-  rows: Array<Record<string, unknown>>;
+  rows?: Array<Record<string, unknown>>;
+  /**
+   * Baris mentah (array-of-arrays) untuk tata letak yang bukan tabel seragam —
+   * laporan dengan baris judul, blok agregat, lalu tabel di bawahnya. Bila
+   * diisi, `rows` diabaikan untuk sheet ini.
+   */
+  aoa?: Array<Array<string | number | null>>;
+  /**
+   * Rentang sel yang digabung (0-based) — dipakai agar baris kepala laporan
+   * terbentang penuh seperti template, bukan terpecah per kolom.
+   */
+  merges?: XLSX.Range[];
+  /** Lebar kolom dalam satuan karakter; tanpa ini lebar mengikuti isi. */
+  cols?: XLSX.ColInfo[];
 }
 
 function sanitizeFileName(name: string): string {
@@ -153,12 +166,19 @@ export function sheetResponse(
   sheets: SheetDefinition[],
   fileName: string,
   format: ExportFormat = 'xlsx',
+  options: { csvDelimiter?: string } = {},
 ): Response {
   const safeName = sanitizeFileName(fileName);
+  // Default koma; laporan hasil memakai titik koma karena locale id-ID menulis
+  // desimal dengan koma (nilai "76,9" akan pecah jadi dua kolom bila dipisah koma).
+  const delimiter = options.csvDelimiter ?? ',';
 
   if (format === 'csv') {
     // CSV hanya mendukung satu tabel, jadi ambil sheet pertama.
-    const csv = Papa.unparse(guardFormulaCells(sheets[0]?.rows ?? []));
+    const first = sheets[0];
+    const csv = first?.aoa
+      ? Papa.unparse(first.aoa as unknown[][], { delimiter })
+      : Papa.unparse(guardFormulaCells(first?.rows ?? []), { delimiter });
     // BOM agar Excel di Windows membaca UTF-8 dengan benar.
     return new Response('﻿' + csv, {
       headers: {
@@ -173,7 +193,13 @@ export function sheetResponse(
     // XLSX menyimpan string sebagai inline string (sel bertipe text, bukan
     // formula) sehingga tidak dieksekusi saat dibuka - guard prefix hanya
     // diperlukan untuk jalur CSV yang diinterpretasi ulang oleh Excel.
-    const worksheet = XLSX.utils.json_to_sheet(sheet.rows);
+    const worksheet = sheet.aoa
+      ? XLSX.utils.aoa_to_sheet(sheet.aoa)
+      : XLSX.utils.json_to_sheet(guardFormulaCells(sheet.rows ?? []));
+    // Hiasan template yang didukung SheetJS edisi komunitas: penggabungan sel
+    // dan lebar kolom. (Warna/font butuh varian berbayar, jadi tidak dipakai.)
+    if (sheet.merges && sheet.merges.length > 0) worksheet['!merges'] = sheet.merges;
+    if (sheet.cols && sheet.cols.length > 0) worksheet['!cols'] = sheet.cols;
     XLSX.utils.book_append_sheet(workbook, worksheet, sheet.name.slice(0, 31));
   }
 

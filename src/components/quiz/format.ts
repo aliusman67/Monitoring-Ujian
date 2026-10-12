@@ -2,7 +2,13 @@
  * Util format tanggal/waktu lokal Indonesia (toLocaleString('id-ID')) dan
  * konversi nilai input datetime-local ↔ ISO. Dipakai halaman quiz, soal,
  * dan riwayat.
+ *
+ * SEMUA formatter mengunci timeZone ke WIB: aplikasi ini hidup di zona waktu
+ * sekolah (label jadwal menulis "WIB"), dan container berjalan di UTC. Tanpa
+ * penguncian ini, SSR dan browser bisa berbeda tanggal lewat tengah malam WIB
+ * (hydration mismatch), dan berkas ekspor berlabel WIB berisi jam UTC.
  */
+export const APP_TIME_ZONE = 'Asia/Jakarta';
 
 export function toDate(value?: string | number | Date | null): Date | null {
   if (value === undefined || value === null || value === '') return null;
@@ -19,19 +25,42 @@ export function formatDateTime(value?: string | Date | null): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    timeZone: APP_TIME_ZONE,
   });
 }
 
 export function formatDate(value?: string | Date | null): string {
   const date = toDate(value);
   if (!date) return '—';
-  return date.toLocaleDateString('id-ID', { day: 'numeric', month: 'short', year: 'numeric' });
+  return date.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    timeZone: APP_TIME_ZONE,
+  });
 }
 
 export function formatTime(value?: string | Date | null): string {
   const date = toDate(value);
   if (!date) return '—';
-  return date.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
+  return date.toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    timeZone: APP_TIME_ZONE,
+  });
+}
+
+/** "Senin, 5 Oktober 2026" — dipakai header laporan & dashboard. */
+export function formatLongDate(value?: string | Date | null): string {
+  const date = toDate(value);
+  if (!date) return '—';
+  return date.toLocaleDateString('id-ID', {
+    weekday: 'long',
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+    timeZone: APP_TIME_ZONE,
+  });
 }
 
 /** Selisih menit antara dua waktu; null bila tidak valid. */
