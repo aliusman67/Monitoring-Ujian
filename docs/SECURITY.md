@@ -50,6 +50,12 @@ body > `SIGNATURE_MAX_BODY_BYTES`. Perbandingan HMAC memakai `timingSafeEqual`.
   upload Excel dibatasi ekspansinya (`sheetRows`) → zip bomb netral; format berkas
   dideteksi dari magic bytes.
 - `passwordHash` tidak pernah ikut di select respons mana pun (dijaga per query).
+- **Tidak ada jalur membaca password siapa pun**, termasuk admin: yang tersimpan
+  hanya hash bcrypt satu arah. Kebutuhan operasional "admin perlu tahu password
+  user" dilayani `POST /api/users/{id}/temporary-password` — password BARU
+  dibuat, plaintext-nya dikirim satu kali pada respons itu saja, `mustChangePw`
+  dipaksa, seluruh sesi lama dicabut, dan kejadian diaudit
+  (`user.temporary_password`, rate limit 5/15 menit per admin).
 
 ### Transport & infra
 - Header keamanan global: `nosniff`, `X-Frame-Options: DENY`,

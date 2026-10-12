@@ -21,6 +21,7 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `GET /api/users?page&perPage&search&role&status` → `[{ id, username, name, email, role, status, nis?, nip?, classes: [{ id, name }], createdAt }]`
 - `POST /api/users` `{ role: 'admin'|'guru'|'siswa', name, username?, email?, password, nis?, nip?, classId?, phone?, gender? }` (username default = nis/nip untuk guru/siswa)
 - `GET /api/users/{id}`; `PATCH /api/users/{id}` (field sama, opsional; `status` untuk aktif/nonaktif); `DELETE /api/users/{id}` = nonaktifkan (`?hard=true` menolak bila ada riwayat ujian)
+- `POST /api/users/{id}/temporary-password` → `{ userId, name, temporaryPassword, mustChangeOnLogin, message }` — plaintext hanya pada respons ini; UI menampilkannya sekali di dialog lalu tidak bisa diminta ulang. Password lama memang tidak dapat dilihat (hash bcrypt satu arah)
 - `POST /api/users/import` multipart `file` + query `role`; `GET /api/users/template?role=` → blob xlsx
 
 ## Kelas & tahun ajaran (admin; **GET kelas/roster juga guru** — wizard quiz butuh daftar kelas & siswa)

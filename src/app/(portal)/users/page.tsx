@@ -20,6 +20,7 @@ import { RoleBadge } from '@/components/portal/RoleBadge';
 import { ApiRequestError, api, saveBlob } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { ImportUsersDialog } from './ImportUsersDialog';
+import { TemporaryPasswordDialog } from './TemporaryPasswordDialog';
 import { UserFormDialog, type UserPayload } from './UserFormDialog';
 
 const PER_PAGE = 10;
@@ -46,6 +47,7 @@ export default function UsersPage() {
   const [deactivating, setDeactivating] = useState<UserPayload | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [resettingSession, setResettingSession] = useState<UserPayload | null>(null);
+  const [tempPasswordFor, setTempPasswordFor] = useState<UserPayload | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -192,7 +194,7 @@ export default function UsersPage() {
     {
       key: 'actions',
       header: 'Aksi',
-      className: 'w-[154px]',
+      className: 'w-[230px]',
       render: (row) => (
         <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
           <button type="button" onClick={() => openEdit(row)} className="font-semibold text-primary hover:underline">
@@ -207,6 +209,18 @@ export default function UsersPage() {
                 className="font-semibold text-primary hover:underline"
               >
                 Reset sesi
+              </button>
+              <span className="text-muted">·</span>
+            </>
+          ) : null}
+          {row.status === 'active' ? (
+            <>
+              <button
+                type="button"
+                onClick={() => setTempPasswordFor(row)}
+                className="font-semibold text-primary hover:underline"
+              >
+                Password sementara
               </button>
               <span className="text-muted">·</span>
             </>
@@ -307,6 +321,7 @@ export default function UsersPage() {
 
       <UserFormDialog open={formOpen} onClose={() => setFormOpen(false)} editing={editing} onSaved={load} />
       <ImportUsersDialog open={importOpen} onClose={() => setImportOpen(false)} onDone={load} />
+      <TemporaryPasswordDialog user={tempPasswordFor} onClose={() => setTempPasswordFor(null)} />
       <ConfirmModal
         open={Boolean(deactivating)}
         onClose={() => setDeactivating(null)}
