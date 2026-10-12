@@ -699,6 +699,27 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         responses: { 201: created('Terkirim', { $ref: '#/components/schemas/User' }, xUser({ nis: '20251234', username: '20251234', classes: [{ id: X.kelas7A, name: '7A' }] })), 409: error('CONFLICT', 'username/email/nis/nip sudah terpakai'), 422: error('VALIDATION_ERROR', 'nis/nip tidak sesuai role; classId bukan untuk siswa') },
       },
     },
+    '/api/users/{id}/temporary-password': {
+      post: {
+        tags: ['Users'],
+        summary:
+          'ADMIN — terbitkan password sementara (plaintext dikirim SATU kali di respons ini; hash bcrypt membuat password lama tidak dapat dilihat siapa pun). Set mustChangePw, cabut semua sesi, audit user.temporary_password, rate limit 5/15 menit',
+        parameters: [idPath()],
+        responses: {
+          200: okData('Terbit', {
+            type: 'object',
+            properties: {
+              userId: { type: 'integer' },
+              name: { type: 'string' },
+              temporaryPassword: { type: 'string', description: 'Hanya muncul sekali; tidak bisa diminta ulang' },
+              mustChangeOnLogin: { type: 'boolean' },
+              message: { type: 'string' },
+            },
+          }, { userId: X.userId, name: 'Andi Pratama', temporaryPassword: 'Kp7WmQz4Tn2X', mustChangeOnLogin: true, message: 'Sampaikan password ini lewat jalur pribadi …' }),
+          422: error('UNPROCESSABLE', 'akun sendiri / akun nonaktif'),
+        },
+      },
+    },
     '/api/users/{id}/reset-session': {
       post: {
         tags: ['Auth'],

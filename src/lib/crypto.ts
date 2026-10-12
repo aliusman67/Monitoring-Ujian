@@ -51,3 +51,31 @@ export function generateJoinCode(length = 6): string {
   }
   return code;
 }
+
+/**
+ * Password sementara buatan admin: 12 karakter tanpa karakter ambigu, dijamin
+ * memuat huruf dan angka (memenuhi passwordSchema). Nilai plaintext-nya hanya
+ * ada sesaat di memori pemanggil — yang disimpan tetap hash bcrypt, sehingga
+ * tidak ada jalur untuk "membaca ulang" password siapa pun.
+ */
+const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const TEMP_PASSWORD_DIGITS = '23456789';
+
+export function generateTemporaryPassword(length = 12): string {
+  const bytes = randomBytes(length);
+  const chars: string[] = [];
+  for (let i = 0; i < length - 2; i += 1) {
+    chars.push(TEMP_PASSWORD_ALPHABET[bytes[i]! % TEMP_PASSWORD_ALPHABET.length]!);
+  }
+  // Dua posisi terakhir menjamin adanya angka; pengocokan menyebarnya.
+  chars.push(TEMP_PASSWORD_DIGITS[bytes[length - 2]! % TEMP_PASSWORD_DIGITS.length]!);
+  chars.push(TEMP_PASSWORD_DIGITS[bytes[length - 1]! % TEMP_PASSWORD_DIGITS.length]!);
+  const shuffle = randomBytes(length);
+  for (let i = chars.length - 1; i > 0; i -= 1) {
+    const j = shuffle[i]! % (i + 1);
+    const tmp = chars[i]!;
+    chars[i] = chars[j]!;
+    chars[j] = tmp;
+  }
+  return chars.join('');
+}

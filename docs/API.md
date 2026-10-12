@@ -833,6 +833,22 @@ Body mengikuti role:
   204. `?hard=true` menghapus baris HANYA bila user belum pernah jadi peserta /
   pembuat quiz / pemilik kelompok soal; selain itu `409`.
 
+### POST /api/users/{id}/temporary-password — ADMIN
+Pengganti aman untuk "melihat password user": password lama **tidak dapat
+dipulihkan** (hash bcrypt satu arah), jadi endpoint menerbitkan password BARU.
+```jsonc
+// 200
+{ "userId": 45, "name": "Andi Pratama",
+  "temporaryPassword": "Kp7WmQz4Tn2X",   // SATU-SATUNYA kemunculan plaintext
+  "mustChangeOnLogin": true,
+  "message": "Sampaikan password ini lewat jalur pribadi …" }
+```
+Efek: `mustChangePw=true` (wajib ganti saat login berikutnya), seluruh session
+web & refresh token mobile dicabut, audit `user.temporary_password`. Ditolak
+`422` untuk akun sendiri (pakai Ganti Password) dan akun nonaktif. Rate limit
+5 permintaan / 15 menit per admin. Bila plaintext-nya hilang sebelum sempat
+disampaikan, tidak ada jalur memintanya ulang — terbitkan yang baru.
+
 ### POST /api/users/import — ADMIN (multipart)
 ```
 POST /api/users/import?role=siswa&upsert=true
