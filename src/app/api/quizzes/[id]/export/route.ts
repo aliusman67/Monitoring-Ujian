@@ -1,156 +1,157 @@
 import { z } from 'zod';
 import { prisma } from '@/lib/prisma';
-import { ApiError, assertId, handle, parseQuery } from '@/lib/http';
+import { assertId, handle, parseQuery } from '@/lib/http';
 import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
+import { rateLimit } from '@/lib/rate-limit';
+import { writeAudit } from '@/lib/audit';
 import { pdfResponse, type PdfSection } from '@/lib/services/pdf';
-import { sheetResponse, type ExportFormat } from '@/lib/services/spreadsheet';
-import { loadViolationTypes } from '@/lib/violations';
+import { buildStyledWorkbook, type ExportAnswerRow } from '@/lib/services/excel-export';
+import { buildQuizReport } from '@/lib/services/quiz-report';
+import { buildExportDoc, withSelectedActivity } from '@/lib/services/quiz-export-doc';
 
 export const dynamic = 'force-dynamic';
 
 const exportQuerySchema = z.object({
   format: z.enum(['xlsx', 'csv', 'pdf']).default('xlsx'),
+  /** Sheet "Aktivitas" (log pelanggaran) — default ikut, sesuai format laporan. */
   includeViolations: z.enum(['true', 'false']).default('true'),
+  /** Sheet tambahan "Jawaban" per peserta; tidak bagian dari format baku. */
   includeAnswers: z.enum(['true', 'false']).default('false'),
 });
 
-const STATUS_LABEL: Record<string, string> = {
-  invited: 'Diundang',
-  joined: 'Bergabung',
-  in_progress: 'Mengerjakan',
-  submitted: 'Terkumpul',
-  timed_out: 'Waktu habis',
-  kicked: 'Dikeluarkan',
-  terminated: 'Dihentikan',
-  absent: 'Tidak hadir',
-};
-
-/** GET /api/quizzes/{id}/export - unduh rekap hasil (xlsx/csv/pdf). */
+/**
+ * GET /api/quizzes/{id}/export - unduh laporan hasil (xlsx/csv/pdf).
+ *
+ * Seluruh isi berkas berasal dari `buildExportDoc` — model dokumen yang sama
+ * dengan halaman pratinjau (/export/preview), jadi apa yang guru lihat di
+ * pratinjau persis apa yang ia unduh. Per format:
+ *   - xlsx: sheet "Hasil siswa" (kepala laporan + agregat + tabel 13 kolom),
+ *     "Ringkasan", "Aktivitas"; `includeAnswers` menambah sheet "Jawaban".
+ *   - csv : satu tabel 13 kolom ber-pemisah TITIK KOMA (locale id-ID memakai
+ *     koma sebagai desimal) + BOM UTF-8.
+ *   - pdf : A4 portrait, section 01 ringkasan / 02 peringkat / 03 aktivitas /
+ *     pengesahan, lewat generator minimal src/lib/services/pdf.ts.
+ */
 export const GET = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(request);
   const { id } = await context.params;
   const quizId = assertId(id);
   const query = parseQuery(request, exportQuerySchema);
 
-  const quiz = await prisma.quiz.findUnique({
-    where: { id: quizId },
-    select: { id: true, title: true, createdBy: true, passingScore: true },
-  });
-  if (!quiz) throw ApiError.notFound();
-  assertOwnerOrAdmin(auth, quiz.createdBy);
+  // Ekspor membangun buku lengkap x peserta di memori - batasi laju per staf
+  // agar satu token bocor tidak bisa memeras heap server saat ujian berjalan.
+  await rateLimit(`export:${auth.user.id}`, 20, 300);
 
-  const participants = await prisma.quizParticipant.findMany({
-    where: { quizId },
-    select: {
-      id: true,
-      status: true,
-      score: true,
-      violationCount: true,
-      submittedAt: true,
-      kickReason: true,
-      user: { select: { name: true, username: true } },
-      class: { select: { name: true } },
+  const report = await buildQuizReport(quizId);
+  assertOwnerOrAdmin(auth, report.quiz.createdBy);
+  const doc = await withSelectedActivity(buildExportDoc(report), report);
+
+  // Jejak eksfiltrasi: rekap hasil lengkap adalah primitif bocornya data nilai -
+  // catat siapa mengekspor quiz apa, format apa.
+  writeAudit({
+    actorId: auth.user.id,
+    action: 'quiz.export',
+    entityType: 'quiz',
+    entityId: quizId,
+    metadata: {
+      format: query.format,
+      includeAnswers: query.includeAnswers,
+      includeViolations: query.includeViolations,
     },
-    orderBy: [{ score: { sort: 'desc', nulls: 'last' } }, { id: 'asc' }],
+    request,
   });
 
-  const [violations, answers, catalog] = await Promise.all([
-    query.includeViolations === 'true'
-      ? prisma.violation.findMany({
-          where: { quizId },
-          select: {
-            typeCode: true,
-            action: true,
-            occurredAt: true,
-            participant: { select: { user: { select: { name: true } } } },
-          },
-          orderBy: { occurredAt: 'asc' },
-        })
-      : Promise.resolve([]),
-    query.includeAnswers === 'true'
-      ? prisma.quizAnswer.findMany({
-          where: { quizQuestion: { quizId } },
-          select: {
-            position: true,
-            answerText: true,
-            isCorrect: true,
-            pointsAwarded: true,
-            participant: { select: { user: { select: { name: true } } } },
-            quizQuestion: { select: { content: true, type: true, points: true } },
-            selectedOption: { select: { optionLabel: true, optionText: true } },
-          },
-          orderBy: [{ quizParticipantId: 'asc' }, { position: 'asc' }],
-        })
-      : Promise.resolve([]),
-    loadViolationTypes(),
-  ]);
-
-  const summaryRows = participants.map((participant, index) => ({
-    Peringkat: participant.score === null ? '' : index + 1,
-    Nama: participant.user.name,
-    Username: participant.user.username,
-    Kelas: participant.class?.name ?? '',
-    Status: STATUS_LABEL[participant.status] ?? participant.status,
-    Skor: participant.score === null ? '' : Number(participant.score),
-    Lulus:
-      participant.score === null ? '' : Number(participant.score) >= quiz.passingScore ? 'Ya' : 'Tidak',
-    'Total Pelanggaran': participant.violationCount,
-    'Waktu Submit': participant.submittedAt?.toISOString() ?? '',
-    'Alasan Kick': participant.kickReason ?? '',
-  }));
-
-  const sheets: Array<{ name: string; rows: Array<Record<string, unknown>> }> = [
-    { name: 'Ringkasan', rows: summaryRows },
-  ];
-
-  if (query.includeViolations === 'true' && violations.length > 0) {
-    sheets.push({
-      name: 'Pelanggaran',
-      rows: violations.map((violation) => ({
-        Peserta: violation.participant.user.name,
-        Jenis: catalog.get(violation.typeCode)?.label ?? violation.typeCode,
-        Kategori: catalog.get(violation.typeCode)?.category ?? 'OTHER',
-        Tindakan: violation.action,
-        Waktu: violation.occurredAt.toISOString(),
-      })),
-    });
-  }
-
-  if (query.includeAnswers === 'true' && answers.length > 0) {
-    sheets.push({
-      name: 'Jawaban',
-      rows: answers.map((answer) => ({
-        Peserta: answer.participant.user.name,
-        Nomor: answer.position,
-        Tipe: answer.quizQuestion.type,
-        Soal: answer.quizQuestion.content.slice(0, 300),
-        Jawaban: answer.selectedOption
-          ? `${answer.selectedOption.optionLabel}. ${answer.selectedOption.optionText}`
-          : (answer.answerText ?? ''),
-        Benar: answer.isCorrect === null ? 'Belum dinilai' : answer.isCorrect ? 'Ya' : 'Tidak',
-        Poin: answer.pointsAwarded === null ? '' : Number(answer.pointsAwarded),
-      })),
+  if (query.format === 'csv') {
+    return new Response(`﻿${doc.csvRaw}`, {
+      headers: {
+        'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${doc.fileNameBase}.csv"`,
+      },
     });
   }
 
   if (query.format === 'pdf') {
-    // PDF memakai generator minimal tanpa dependensi (src/lib/services/pdf.ts):
-    // satu section per sheet, header kolom diambil dari kunci baris pertama.
-    const sections: PdfSection[] = sheets.map((sheet) => {
-      const columns = Object.keys(sheet.rows[0] ?? {});
-      return {
-        heading: sheet.name,
-        columns,
-        rows: sheet.rows.map((row) => columns.map((column) => String(row[column] ?? ''))),
-      };
+    const sections: PdfSection[] = [
+      {
+        heading: `01 Ringkasan hasil - ${report.quiz.participantCount} peserta`,
+        meta: doc.meta,
+        columns: doc.aggregates.map((aggregate) => aggregate.label),
+        rows: [doc.aggregates.map((aggregate) => aggregate.value)],
+        notes: [doc.aggregateNote],
+      },
+      {
+        heading: '02 Peringkat & nilai peserta',
+        columns: doc.rankTable.header,
+        rows: doc.rankTable.rows.map((row) => row.map(String)),
+        notes: [doc.tableNote],
+      },
+    ];
+    if (query.includeViolations === 'true') {
+      sections.push({
+        heading: '03 Rincian aktivitas peserta',
+        columns: doc.activityTable.header,
+        rows: doc.activityTable.rows.map((row) => row.map(String)),
+        notes: [
+          doc.activityNote,
+          ...(doc.selectedActivity
+            ? [
+                doc.selectedActivity.heading,
+                doc.selectedActivity.summaryLine,
+                ...doc.selectedActivity.events,
+              ]
+            : []),
+        ],
+      });
+    }
+    sections.push({
+      heading: 'Pengesahan',
+      columns: ['Peran', 'Keterangan'],
+      rows: doc.signature.map((pair) => [pair.label, pair.value]),
+      notes: [doc.footerLeft],
     });
-    return pdfResponse(
-      `Hasil Quiz - ${quiz.title}`,
-      `Diekspor ${new Date().toLocaleString('id-ID')} - termasuk skor, status, alasan penghentian, dan waktu aktivitas.`,
-      sections,
-      `hasil-${quiz.title}`,
-    );
+    return pdfResponse(report.quiz.title, doc.identityLine, sections, doc.fileNameBase, {
+      brand: 'Quizkan',
+      reportId: `ID quiz: ${doc.reportId}`,
+      footerLeft: doc.footerLeft,
+    });
   }
 
-  return sheetResponse(sheets, `hasil-${quiz.title}`, query.format as ExportFormat);
+  // XLSX berhias dibangun exceljs dari model dokumen yang sama dengan
+  // pratinjau — isi sel, merge, dan lebar kolom tidak bisa berbeda.
+  let answerRows: ExportAnswerRow[] = [];
+  if (query.includeAnswers === 'true') {
+    const answers = await prisma.quizAnswer.findMany({
+      where: { quizQuestion: { quizId } },
+      select: {
+        position: true,
+        answerText: true,
+        isCorrect: true,
+        pointsAwarded: true,
+        participant: { select: { user: { select: { name: true } } } },
+        quizQuestion: { select: { content: true, type: true, points: true } },
+        selectedOption: { select: { optionLabel: true, optionText: true } },
+      },
+      orderBy: [{ quizParticipantId: 'asc' }, { position: 'asc' }],
+    });
+    answerRows = answers.map((answer) => ({
+      peserta: answer.participant.user.name,
+      nomor: answer.position,
+      tipe: answer.quizQuestion.type,
+      soal: answer.quizQuestion.content.slice(0, 300),
+      jawaban: answer.selectedOption
+        ? `${answer.selectedOption.optionLabel}. ${answer.selectedOption.optionText}`
+        : (answer.answerText ?? ''),
+      benar: answer.isCorrect === null ? 'Belum dinilai' : answer.isCorrect ? 'Ya' : 'Tidak',
+      poin: answer.pointsAwarded === null ? '' : Number(answer.pointsAwarded),
+    }));
+  }
+
+  const buffer = await buildStyledWorkbook(doc, { answers: answerRows });
+  return new Response(buffer, {
+    headers: {
+      'Content-Type':
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+      'Content-Disposition': `attachment; filename="${doc.fileNameBase}.xlsx"`,
+    },
+  });
 });

@@ -29,6 +29,8 @@ function alertBadge(total: number) {
   return <Badge tone={tone}>{total} alert</Badge>;
 }
 
+const PER_PAGE = 10;
+
 /** Skor "96 / 100" ala podium desain; skala maksimal quiz 0-100. */
 function scoreLabel(score: number | null): string {
   return score === null ? '—' : `${Math.round(score * 100) / 100} / 100`;
@@ -41,6 +43,7 @@ export default function ResultsPage() {
   const [data, setData] = useState<ResultsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -80,6 +83,12 @@ export default function ResultsPage() {
     const dihentikan = ranked.filter((row) => ['kicked', 'terminated'].includes(row.status)).length;
     return { selesai, dihentikan };
   }, [ranked]);
+
+  const totalPages = Math.max(1, Math.ceil(ranked.length / PER_PAGE));
+  const pageRows = useMemo(() => {
+    const start = (page - 1) * PER_PAGE;
+    return ranked.slice(start, start + PER_PAGE);
+  }, [ranked, page]);
 
   if (!Number.isFinite(quizId)) {
     return (
@@ -132,20 +141,20 @@ export default function ResultsPage() {
         </div>
       ) : (
         <>
-          {/* Ringkasan pelaksanaan */}
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-            <SummaryCard label="Jadwal">
+          {/* Ringkasan pelaksanaan — satu kartu empat kolom, mengikuti desain */}
+          <div className="grid gap-6 rounded-card border border-line bg-surface p-6 shadow-panel sm:grid-cols-2 lg:grid-cols-4">
+            <SummaryItem label="Jadwal">
               {quiz?.scheduledStartAt
                 ? `${formatDate(quiz.scheduledStartAt)} · ${formatTime(quiz.scheduledStartAt)}–${formatTime(quiz.scheduledEndAt)}`
                 : '—'}
-            </SummaryCard>
-            <SummaryCard label="Durasi">{duration ? `${duration} menit` : '—'}</SummaryCard>
-            <SummaryCard label="Peserta">{stats?.participantCount ?? 0} siswa</SummaryCard>
-            <SummaryCard label="Rata-rata Nilai">
+            </SummaryItem>
+            <SummaryItem label="Durasi">{duration ? `${duration} menit` : '—'}</SummaryItem>
+            <SummaryItem label="Peserta">{stats?.participantCount ?? 0} siswa</SummaryItem>
+            <SummaryItem label="Rata-rata Nilai">
               {stats?.average === null || stats?.average === undefined
                 ? '—'
                 : String(stats.average).replace('.', ',')}
-            </SummaryCard>
+            </SummaryItem>
           </div>
 
           {/* Podium peringkat 1-3 */}
@@ -187,9 +196,11 @@ export default function ResultsPage() {
                 </tr>
               </thead>
               <tbody>
-                {ranked.map((row: ResultParticipant, index) => (
+                {pageRows.map((row: ResultParticipant, index) => (
                   <tr key={row.id} className="border-t border-line">
-                    <td className="px-4 py-3 align-middle text-muted">{index + 1}</td>
+                    <td className="px-4 py-3 align-middle text-muted">
+                      {(page - 1) * PER_PAGE + index + 1}
+                    </td>
                     <td className="px-4 py-3 align-middle">
                       <p className="max-w-[260px] truncate text-sm font-semibold text-ink">
                         {row.user?.name ?? '—'}
@@ -207,7 +218,7 @@ export default function ResultsPage() {
                     </td>
                   </tr>
                 ))}
-                {ranked.length === 0 ? (
+                {pageRows.length === 0 ? (
                   <tr>
                     <td colSpan={6} className="px-4 py-10 text-center text-sm text-muted">
                       Belum ada hasil — peserta belum mengumpulkan jawaban.
@@ -218,11 +229,48 @@ export default function ResultsPage() {
             </table>
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line p-4 text-xs text-muted">
               <span>
-                Peringkat 1–{ranked.length} dari {ranked.length} peserta
+                Peringkat {ranked.length === 0 ? 0 : (page - 1) * PER_PAGE + 1}–
+                {Math.min(page * PER_PAGE, ranked.length)} dari {ranked.length} peserta ·{' '}
+                <Link
+                  href={`/quizzes/${quizId}/report`}
+                  className="font-semibold text-primary hover:underline"
+                >
+                  Lihat semua →
+                </Link>
               </span>
-              <Link href={`/quizzes/${quizId}/report`} className="font-semibold text-primary hover:underline">
-                Lihat semua →
-              </Link>
+              {totalPages > 1 ? (
+                <span className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={page <= 1}
+                    onClick={() => setPage((current) => current - 1)}
+                    className="rounded-field border border-line-strong bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink disabled:opacity-40"
+                  >
+                    ‹
+                  </button>
+                  {Array.from({ length: totalPages }, (_, index) => index + 1).map((number) => (
+                    <button
+                      key={number}
+                      type="button"
+                      onClick={() => setPage(number)}
+                      className={cn(
+                        'rounded-field px-2.5 py-1.5 text-[13px] font-semibold',
+                        number === page ? 'bg-primary-soft text-primary-strong' : 'text-primary hover:underline',
+                      )}
+                    >
+                      {number}
+                    </button>
+                  ))}
+                  <button
+                    type="button"
+                    disabled={page >= totalPages}
+                    onClick={() => setPage((current) => current + 1)}
+                    className="rounded-field border border-line-strong bg-surface px-3 py-1.5 text-[13px] font-semibold text-ink disabled:opacity-40"
+                  >
+                    ›
+                  </button>
+                </span>
+              ) : null}
             </div>
           </div>
 
@@ -236,11 +284,11 @@ export default function ResultsPage() {
   );
 }
 
-function SummaryCard({ label, children }: { label: string; children: React.ReactNode }) {
+function SummaryItem({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-card border border-line bg-surface p-5 shadow-panel">
+    <div className="flex min-w-0 flex-col gap-1.5">
       <p className="text-xs text-muted">{label}</p>
-      <p className="mt-1.5 text-lg font-semibold text-brand">{children}</p>
+      <p className="text-lg font-semibold text-brand">{children}</p>
     </div>
   );
 }

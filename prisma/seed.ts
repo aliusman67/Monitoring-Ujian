@@ -73,6 +73,15 @@ async function main() {
   }
 
   // --- Tahun ajaran --------------------------------------------------------
+  // Partial unique index `academic_years_single_active` mengizinkan tepat satu
+  // baris aktif. Bila DB punya tahun ajaran aktif bernama lain (mis. sisa
+  // percobaan manual), upsert di bawah akan membuat dua baris aktif dan mati
+  // dengan P2002 — jadi nonaktifkan yang lain dulu, meniru apa yang dilakukan
+  // route /api/academic-years/{id}/activate di dalam transaksinya.
+  await prisma.academicYear.updateMany({
+    where: { name: { not: ACADEMIC_YEAR }, isActive: true },
+    data: { isActive: false },
+  });
   const year = await prisma.academicYear.upsert({
     where: { name: ACADEMIC_YEAR },
     update: { isActive: true },

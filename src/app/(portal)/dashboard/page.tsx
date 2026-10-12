@@ -12,6 +12,7 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { QuizStatusBadge } from '@/components/ui/Badge';
 import { ErrorPanel, LoadingPanel } from '@/components/portal/Feedback';
 import { PageHeader } from '@/components/portal/PageHeader';
+import { formatLongDate } from '@/components/quiz/format';
 import { api } from '@/lib/api-client';
 
 interface OverviewCard {
@@ -137,12 +138,10 @@ export default function DashboardPage() {
     void load();
   }, [load]);
 
-  const today = new Date().toLocaleDateString('id-ID', {
-    weekday: 'long',
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
+  // Formatter bersama mengunci zona waktu ke WIB: container berjalan di UTC,
+  // jadi tanpa penguncian ini SSR dan browser berbeda tanggal lewat tengah
+  // malam WIB (hydration mismatch).
+  const today = formatLongDate(new Date());
 
   const ongoing = overview?.ongoing ?? [];
   const upcoming = overview?.upcoming ?? [];
