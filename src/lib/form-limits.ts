@@ -25,6 +25,7 @@ export const LIMITS = {
   // --- master data -----------------------------------------------------------
   academicYearName: 20, // academic_years.name VarChar(20), mis. "2025/2026"
   className: 100, // classes.name VarChar(100)
+  subjectName: 100, // subjects.name VarChar(100)
   groupTitle: 200, // question_groups.title
   quizTitle: 200, // quizzes.title
   description: 2000, // deskripsi umum (grup soal, quiz)

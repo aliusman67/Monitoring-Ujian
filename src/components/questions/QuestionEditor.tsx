@@ -86,6 +86,8 @@ export interface QuestionEditorProps {
   initialGroupId?: number;
   onSaved: () => void;
   onCancel: () => void;
+  /** Dipanggil setelah guru membuat mapel baru inline (sinkronisasi induk). */
+  onSubjectCreated?: (subject: { id: number; name: string }) => void;
 }
 
 export function QuestionEditor({
@@ -96,6 +98,7 @@ export function QuestionEditor({
   initialGroupId,
   onSaved,
   onCancel,
+  onSubjectCreated,
 }: QuestionEditorProps) {
   const [loadingDetail, setLoadingDetail] = useState(mode === 'edit');
   const [groupId, setGroupId] = useState<number>(initialGroupId ?? groups[0]?.id ?? 0);
@@ -106,6 +109,11 @@ export function QuestionEditor({
   const [newGroupTitle, setNewGroupTitle] = useState('');
   const [savingGroup, setSavingGroup] = useState(false);
   const [groupError, setGroupError] = useState<string | null>(null);
+  const [extraSubjects, setExtraSubjects] = useState<Array<{ id: number; name: string }>>([]);
+  const [newSubjectOpen, setNewSubjectOpen] = useState(false);
+  const [newSubjectName, setNewSubjectName] = useState('');
+  const [savingSubject, setSavingSubject] = useState(false);
+  const [subjectError, setSubjectError] = useState<string | null>(null);
   const [type, setType] = useState<QuestionType>('multiple_choice');
   const [content, setContent] = useState('');
   const [points, setPoints] = useState(4);
@@ -242,6 +250,35 @@ export function QuestionEditor({
   }, [mode, questionId]);
 
   const allGroups = useMemo(() => [...groups, ...extraGroups], [groups, extraGroups]);
+  const allSubjects = useMemo(() => [...subjects, ...extraSubjects], [subjects, extraSubjects]);
+
+  /** Buat mapel baru (POST /api/subjects) lalu langsung pilih sebagai mapel aktif. */
+  async function createSubject() {
+    const name = newSubjectName.trim();
+    if (name.length < 2) {
+      setSubjectError('Nama mata pelajaran minimal 2 karakter.');
+      return;
+    }
+    setSavingSubject(true);
+    setSubjectError(null);
+    try {
+      const { data } = await api.post<{ id: number; name: string }>('/api/subjects', { name });
+      setExtraSubjects((current) =>
+        current.some((subject) => subject.id === data.id) ? current : [...current, data],
+      );
+      // Kelompok baru yang dibuat setelah ini otomatis terikat ke mapel ini.
+      changeSubject(String(data.id));
+      onSubjectCreated?.(data);
+      setNewSubjectOpen(false);
+      setNewSubjectName('');
+    } catch (error) {
+      setSubjectError(
+        error instanceof ApiRequestError ? error.body.message : 'Gagal membuat mata pelajaran.',
+      );
+    } finally {
+      setSavingSubject(false);
+    }
+  }
 
   // Mode edit: daftar kelompok bisa tiba setelah detail soal — selaraskan
   // pilihan mapel dengan kelompok yang sedang dipakai sekali daftar siap.
@@ -689,7 +726,7 @@ export function QuestionEditor({
               onChange={(event) => changeSubject(event.target.value)}
             >
               <option value="">Semua mapel</option>
-              {subjects.map((subject) => (
+              {allSubjects.map((subject) => (
                 <option key={subject.id} value={subject.id}>
                   {subject.name}
                 </option>
@@ -713,16 +750,48 @@ export function QuestionEditor({
             </Select>
           </div>
           <div className="flex flex-col gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                setNewGroupOpen((current) => !current);
-                setGroupError(null);
-              }}
-              className="self-start text-xs font-semibold text-primary hover:underline"
-            >
-              + Kelompok baru
-            </button>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setNewSubjectOpen((current) => !current);
+                  setSubjectError(null);
+                }}
+                className="self-start text-xs font-semibold text-primary hover:underline"
+              >
+                + Mapel baru
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setNewGroupOpen((current) => !current);
+                  setGroupError(null);
+                }}
+                className="self-start text-xs font-semibold text-primary hover:underline"
+              >
+                + Kelompok baru
+              </button>
+            </div>
+            {newSubjectOpen ? (
+              <div className="flex flex-col gap-2">
+                <div className="flex items-start gap-2">
+                  <Input
+                    value={newSubjectName}
+                    onChange={(event) => setNewSubjectName(event.target.value)}
+                    placeholder="Nama mapel (mis. Matematika)"
+                    maxLength={LIMITS.subjectName}
+                  />
+                  <Button type="button" variant="secondary" onClick={createSubject} loading={savingSubject}>
+                    Simpan
+                  </Button>
+                </div>
+                <p className="text-xs text-muted">
+                  Mapel baru langsung terpilih — kelompok soal yang dibuat berikutnya otomatis
+                  masuk ke mapel ini.
+                </p>
+              </div>
+            ) : null}
+            {subjectError ? <p className="text-xs text-danger">{subjectError}</p> : null}
             {newGroupOpen ? (
               <div className="flex items-start gap-2">
                 <Input
