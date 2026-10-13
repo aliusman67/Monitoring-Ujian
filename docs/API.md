@@ -229,7 +229,8 @@ kosong bila tidak ada; soal bank yang sudah dihapus tidak berkontribusi).
 | GET | `/api/questions/{id}` | GURU/ADMIN | Detail soal termasuk kunci jawaban. |
 | PUT | `/api/questions/{id}` | GURU/ADMIN | Ganti penuh soal + opsi. Quiz terpublish tidak terpengaruh (punya snapshot). |
 | DELETE | `/api/questions/{id}` | GURU/ADMIN | Hapus dari bank. Snapshot quiz tetap utuh. |
-| POST | `/api/questions/import` | GURU/ADMIN | Import CSV/Excel. Query wajib `groupId`. |
+| POST | `/api/questions/import/preview` | GURU/ADMIN | Pratinjau dry-run import (tanpa write). |
+| POST | `/api/questions/import` | GURU/ADMIN | Import CSV/Excel. `groupId` kanonik di form-data; query hanya fallback. |
 | GET | `/api/questions/template` | GURU/ADMIN | Unduh template import. Query: `format`. |
 | POST | `/api/uploads/question-image` | GURU/ADMIN | Unggah gambar soal (multipart `file`). Balas `{ url }` untuk `imageUrl`. |
 | GET | `/api/uploads/questions/{file}` | PUBLIK | Sajikan gambar terunggah. Cache `immutable`; nama token acak. |
@@ -269,10 +270,11 @@ unik, **tepat satu** `isCorrect: true`; essay tidak menerima opsi. Tidak ada
 lagi `difficulty`, `gradeLevel`, `tags`, `answerKey`, `MULTIPLE_ANSWER`,
 `TRUE_FALSE`, `SHORT_ANSWER`.
 
-Import soal menerima kolom `tipe, soal, opsi_a..opsi_e, kunci, pembahasan`;
+Import soal menerima kolom `tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan`;
 label tipe diterima dalam bentuk Indonesia/Inggris (`pg`, `pilgan`,
 `pilihan ganda`, `multiple choice` → `multiple_choice`; `esai`, `uraian`,
-`essay` → `essay`).
+`essay` → `essay`). Kolom bobot diterima sebagai `poin`/`bobot`/`points`/
+`skor` (kosong → 1; rentang 0,25–1000; desimal koma Indonesia diterima).
 
 ## Quiz — pengelolaan
 
@@ -284,7 +286,8 @@ label tipe diterima dalam bentuk Indonesia/Inggris (`pg`, `pilgan`,
 | PATCH | `/api/quizzes/{id}` | GURU/ADMIN | Simpan wizard (bentuk body sama dengan POST, penuh). Ditolak `409` bila `ongoing`/`completed`. |
 | DELETE | `/api/quizzes/{id}` | GURU/ADMIN | `draft` tanpa peserta → hapus permanen (204); terpublish → batalkan (`cancelled`). |
 | GET / PUT | `/api/quizzes/{id}/questions` | GURU/ADMIN | Lihat susunan (dengan kunci) dan ganti susunan (hanya `draft|scheduled`). |
-| POST | `/api/quizzes/{id}/publish` | GURU/ADMIN | `draft` → `scheduled`: segarkan snapshot soal+opsi, kunci urutan, materialisasi peserta `invited` dari target. |
+| POST | `/api/quizzes/{id}/publish` | GURU/ADMIN | `draft` → `scheduled`: segarkan snapshot soal+opsi, kunci urutan, materialisasi peserta `invited` dari target. Quiz ber-`agama`: hanya siswa beragama cocok (siswa tanpa agama tidak ikut); tanpa peserta cocok ⇒ 422. |
+| GET | `/api/quizzes/participant-count` | GURU/ADMIN | Estimasi peserta sebelum publish: `classIds`, `studentIds` (csv), `agama` opsional → `{ count }`. |
 
 ```jsonc
 // POST /api/quizzes
@@ -298,6 +301,7 @@ label tipe diterima dalam bentuk Indonesia/Inggris (`pg`, `pilgan`,
   "randomizeAnswers": true,
   "passingScore": 70,
   "showResultToStudent": true,
+  "agama": "Islam",   // opsional; null/absen = semua agama (lihat catatan publish)
   "targets": [ { "classId": 2 }, { "studentId": 15 } ],  // tepat satu per baris
   "questions": [ { "sourceQuestionId": 1 }, { "sourceQuestionId": 2, "points": 2 } ]
 }
@@ -321,6 +325,9 @@ migrasi). Nilai ini menjadi "periode" pada riwayat siswa.
 Saat create, PATCH, maupun publish, server menolak jadwal yang beririsan dengan
 quiz `scheduled|ongoing` lain yang menyentuh peserta yang sama (kelas sama,
 siswa sama, atau siswa langsung yang terdaftar di kelas target quiz lain).
+Dua quiz yang sama-sama ber-`agama` dengan nilai berbeda dikecualikan —
+kohort pesertanya saling lepas karena peserta difilter per agama saat
+publish; bila salah satu quiz tanpa agama, aturan lama tetap berlaku.
 Respons `409 CONFLICT` dengan rincian bentrok:
 
 ```jsonc
@@ -949,10 +956,20 @@ diupper-case server; `points` 0,25-1000 (default 1).
 - DELETE — pemilik/admin; hapus permanen dari bank (`204`). Snapshot quiz tetap
   utuh; relasi `source_question_id` menjadi NULL.
 
+### POST /api/questions/import/preview — GURU/ADMIN
+Pratinjau (dry-run) multipart `file` (+ `groupId` opsional untuk cek kelompok
+& duplikat). Tidak menulis apa pun. Respons
+`{ fileName, totalRows, validCount, invalidCount, firstInvalidRow, truncated, rows[≤500] }`
+dengan tiap baris `{ rowNumber, title, valid, message, points, type }`;
+`rowNumber` = nomor baris asli di sheet (header = 1, baris kosong tetap
+dihitung). Validasi identik dengan impor sungguhan.
+
 ### POST /api/questions/import — GURU/ADMIN | GET /api/questions/template
-Import multipart `file` + query wajib `groupId`; kolom
-`tipe, soal, opsi_a..opsi_e, kunci, pembahasan`. Respons
-`{ jobId, totalRows, successRows, failedRows, errors }`. Template menerima
+Import multipart `file` + `groupId` (**field form-data kanonik**; query
+`?groupId=` hanya fallback klien lama); kolom
+`tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan`. Baris invalid dilewati;
+respons `{ jobId, totalRows, successRows, failedRows, errors }`; **nol baris
+valid ⇒ 422** dengan `details` berisi outcome yang sama. Template menerima
 query `format` (`xlsx|csv`).
 
 ## Quiz — pengelolaan
@@ -981,7 +998,7 @@ GET — pemilik/admin; detail:
 { "id": 12, "title": "…", "description": null, "status": "draft",
   "scheduledStartAt": "…", "scheduledEndAt": "…", "startedAt": null, "endedAt": null,
   "maxViolations": 3, "randomizeQuestions": true, "randomizeAnswers": false,
-  "passingScore": 70, "showResultToStudent": true,
+  "passingScore": 70, "showResultToStudent": true, "agama": null,
   "createdAt": "…", "creator": { "id": 3, "name": "…" },
   "targets": [ { "id": 5, "classId": 2, "studentId": null,
                  "class": { "id": 2, "name": "7A" },

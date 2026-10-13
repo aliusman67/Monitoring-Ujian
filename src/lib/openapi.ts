@@ -440,6 +440,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           randomizeAnswers: { type: 'boolean', default: false },
           passingScore: { type: 'integer', minimum: 0, maximum: 100, default: 70 },
           showResultToStudent: { type: 'boolean', default: true },
+          agama: { type: 'string', nullable: true, enum: ['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Khonghucu', 'Kepercayaan'], description: 'Bila diisi, peserta difilter saat publish ke siswa beragama tsb (siswa tanpa agama tidak diikutkan); null = semua agama' },
           targets: { type: 'array', minItems: 1, maxItems: 100, items: { $ref: '#/components/schemas/QuizTarget' } },
           questions: { type: 'array', minItems: 1, maxItems: 200, items: { $ref: '#/components/schemas/QuizQuestionPick' } },
         },
@@ -749,7 +750,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Users'],
         summary: 'Import massal (ADMIN, multipart) — file ≤5MB & ≤5.000 baris; defaultPassword lewat FIELD body (wajib), bukan URL',
         parameters: [{ name: 'role', in: 'query', required: true, schema: { $ref: '#/components/schemas/Role' } }, { name: 'upsert', in: 'query', schema: { type: 'string', enum: ['true', 'false'], default: 'false' } }],
-        requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file', 'defaultPassword'], properties: { file: { type: 'string', format: 'binary', description: 'CSV/XLSX — kolom wajib: nis|nip + nama; opsional: email, jenis_kelamin, kelas' }, defaultPassword: { type: 'string', description: 'divalidasi kebijakan password' } } } } } },
+        requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file', 'defaultPassword'], properties: { file: { type: 'string', format: 'binary', description: 'CSV/XLSX — kolom wajib: nis|nip + nama; opsional: email, jenis_kelamin, kelas, agama (siswa; nilai tak dikenal ⇒ baris dilewati)' }, defaultPassword: { type: 'string', description: 'divalidasi kebijakan password' } } } } } },
         responses: {
           200: okData('Rincian per baris; kolom sensitif pada baris gagal diraedaksi; errors ≤200 entri', { type: 'object', properties: { jobId: { type: 'integer' }, totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', maxItems: 200, items: { type: 'object', properties: { row: { type: 'integer' }, message: { type: 'string' }, data: { type: 'object', additionalProperties: true } } } } } }, {
             jobId: 7,
@@ -842,16 +843,27 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
       delete: { tags: ['Questions'], summary: 'Hapus dari bank soal (GURU/ADMIN) → 204 — snapshot quiz tetap utuh', parameters: [idPath()], responses: { 204: { description: 'Terhapus' } } },
     },
     '/api/questions/import': {
-      post: { tags: ['Questions'], summary: 'Import soal (GURU/ADMIN, multipart) — query wajib groupId; kolom: tipe, soal, opsi_a..opsi_e, kunci, pembahasan', parameters: [{ name: 'groupId', in: 'query', required: true, schema: { type: 'integer' } }], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' } } } } } }, responses: { 200: okData('Outcome import (redaksi berlaku)', { type: 'object', properties: { jobId: { type: 'integer' }, totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', items: { type: 'object' } } } }, {
+      post: { tags: ['Questions'], summary: 'Import soal (GURU/ADMIN, multipart) — groupId kanonik di form-data (query = fallback); kolom: tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan; baris invalid dilewati, nol baris valid ⇒ 422', parameters: [{ name: 'groupId', in: 'query', required: false, schema: { type: 'integer' } }], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, groupId: { type: 'string' } } } } } }, responses: { 200: okData('Outcome import (redaksi berlaku)', { type: 'object', properties: { jobId: { type: 'integer' }, totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', items: { type: 'object' } } } }, {
           jobId: 8,
           totalRows: 20,
           successRows: 19,
           failedRows: 1,
-          errors: [{ row: 8, message: 'Tipe soal tidak dikenal: X' }],
-        }) } },
+          errors: [{ row: 8, message: 'Kunci jawaban belum diisi' }],
+        }), 422: error('UNPROCESSABLE', 'tidak ada baris valid / berkas buruk') } },
+    },
+    '/api/questions/import/preview': {
+      post: { tags: ['Questions'], summary: 'Pratinjau (dry-run) import soal (GURU/ADMIN, multipart) — tanpa write; validasi identik dengan impor', requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, groupId: { type: 'string' } } } } } }, responses: { 200: okData('Pratinjau per baris (maks 500 baris)', { type: 'object', properties: { fileName: { type: 'string' }, totalRows: { type: 'integer' }, validCount: { type: 'integer' }, invalidCount: { type: 'integer' }, firstInvalidRow: { type: 'integer', nullable: true }, truncated: { type: 'boolean' }, rows: { type: 'array', items: { type: 'object', properties: { rowNumber: { type: 'integer' }, title: { type: 'string' }, valid: { type: 'boolean' }, message: { type: 'string' }, points: { type: 'number' }, type: { type: 'string', nullable: true } } } } } }, {
+          fileName: 'fungsi_kuadrat.xlsx',
+          totalRows: 6,
+          validCount: 5,
+          invalidCount: 1,
+          firstInvalidRow: 7,
+          truncated: false,
+          rows: [{ rowNumber: 7, title: 'Grafik parabola', valid: false, message: 'Kunci jawaban belum diisi', points: 1, type: 'multiple_choice' }],
+        }), 422: error('UNPROCESSABLE', 'berkas/kolom tidak valid') } },
     },
     '/api/questions/template': {
-      get: { tags: ['Questions'], summary: 'Unduh template import soal (GURU/ADMIN)', parameters: [{ name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv'], default: 'xlsx' } }], responses: { 200: { description: 'Berkas biner' } } },
+      get: { tags: ['Questions'], summary: 'Unduh template import soal (GURU/ADMIN) — kolom: tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan', parameters: [{ name: 'format', in: 'query', schema: { type: 'string', enum: ['xlsx', 'csv'], default: 'xlsx' } }], responses: { 200: { description: 'Berkas biner' } } },
     },
 
     '/api/quizzes': {
@@ -859,7 +871,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         tags: ['Quizzes'],
         summary: 'Daftar quiz — guru dipaksakan scope miliknya sendiri; admin semua',
         parameters: [...paginationParams, { name: 'status', in: 'query', schema: { $ref: '#/components/schemas/QuizStatus' } }],
-        responses: { 200: paginated('Daftar', { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' }, scheduledStartAt: { type: 'string', format: 'date-time' }, scheduledEndAt: { type: 'string', format: 'date-time' }, maxViolations: { type: 'integer' }, passingScore: { type: 'integer' }, createdAt: { type: 'string', format: 'date-time' }, creator: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } }, participantCount: { type: 'integer' } } }, [{
+        responses: { 200: paginated('Daftar', { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' }, scheduledStartAt: { type: 'string', format: 'date-time' }, scheduledEndAt: { type: 'string', format: 'date-time' }, maxViolations: { type: 'integer' }, passingScore: { type: 'integer' }, agama: { type: 'string', nullable: true }, createdAt: { type: 'string', format: 'date-time' }, creator: { type: 'object', properties: { id: { type: 'integer' }, name: { type: 'string' } } }, participantCount: { type: 'integer' } } }, [{
           id: X.quizId,
           title: 'Ulangan Harian Matematika - Bab 1',
           status: 'scheduled',
@@ -867,12 +879,16 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           scheduledEndAt: X.end,
           maxViolations: 3,
           passingScore: 70,
+          agama: null,
           createdAt: X.created,
           creator: { id: X.guruId, name: 'Budi Santoso' },
           participantCount: 30,
         }], { page: 1, perPage: 20, total: 1, totalPages: 1, statusCounts: { draft: 2, scheduled: 5, ongoing: 1, completed: 16 } }) },
       },
       post: { tags: ['Quizzes'], summary: 'Buat quiz (GURU/ADMIN) — lahir sebagai draft, langsung dengan targets + pick soal; konflik jadwal ⇒ 409 + details.conflicts', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuizBody' } } } }, responses: { 201: created('Draft dibuat', { type: 'object', properties: { id: { type: 'integer' }, title: { type: 'string' }, status: { $ref: '#/components/schemas/QuizStatus' } } }, { id: X.quizId, title: 'Ulangan Harian Matematika - Bab 1', status: 'draft' }), 409: error('CONFLICT', 'bentrok jadwal'), 422: error('UNPROCESSABLE', 'soal sumber tidak ditemukan') } },
+    },
+    '/api/quizzes/participant-count': {
+      get: { tags: ['Quizzes'], summary: 'Estimasi jumlah peserta sebelum publish (GURU/ADMIN) — agregat saja, tanpa data agama per siswa; resolusi target sama dengan materializeParticipants', parameters: [{ name: 'classIds', in: 'query', schema: { type: 'string' }, description: 'csv id tabel classes' }, { name: 'studentIds', in: 'query', schema: { type: 'string' }, description: 'csv id tabel siswa' }, { name: 'agama', in: 'query', schema: { type: 'string' }, description: 'Filter agama sesuai quiz' }], responses: { 200: okData('Hitungan', { type: 'object', properties: { count: { type: 'integer' } } }, { count: 18 }) } },
     },
     '/api/quizzes/{id}': {
       get: { tags: ['Quizzes'], summary: 'Detail quiz + targets + susunan soal snapshot (pemilik/ADMIN)', parameters: [idPath('ID quiz')], responses: { 200: okData('Detail', { type: 'object' }, {

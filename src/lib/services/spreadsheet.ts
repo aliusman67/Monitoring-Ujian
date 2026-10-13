@@ -43,11 +43,128 @@ function guardFormulaCells(rows: Array<Record<string, unknown>>): Array<Record<s
   });
 }
 
-/** Ambil file dari multipart form-data yang sudah ter-parse. */
-export async function readSheetFromForm(
+/** Baris sheet beserta nomor baris aslinya di berkas (header = baris 1). */
+export interface NumberedSheetRow {
+  rowNumber: number;
+  data: SheetRow;
+}
+
+export interface NumberedSheet {
+  fileName: string;
+  rows: NumberedSheetRow[];
+}
+
+function isBlankRow(row: SheetRow): boolean {
+  return Object.values(row).every((value) => value.trim() === '');
+}
+
+/** Magic number OLE2/BIFF — berkas .xls lawas (bukan zip seperti .xlsx). */
+function isOle2(buffer: Buffer): boolean {
+  return (
+    buffer.length >= 8 &&
+    buffer[0] === 0xd0 &&
+    buffer[1] === 0xcf &&
+    buffer[2] === 0x11 &&
+    buffer[3] === 0xe0 &&
+    buffer[4] === 0xa1 &&
+    buffer[5] === 0xb1 &&
+    buffer[6] === 0x1a &&
+    buffer[7] === 0xe1
+  );
+}
+
+function parseCsvNumbered(buffer: Buffer): NumberedSheetRow[] {
+  const parsed = Papa.parse<Record<string, unknown>>(buffer.toString('utf8'), {
+    header: true,
+    // Baris kosong TIDAK dilewati saat parse supaya nomor baris tetap sama
+    // dengan berkas aslinya (pratinjau import menampilkan nomor baris sheet).
+    // Baris kosong dibuang setelah penomoran.
+    skipEmptyLines: false,
+    transformHeader: normalizeHeader,
+  });
+
+  if (parsed.errors.length > 0) {
+    const first = parsed.errors[0]!;
+    throw ApiError.unprocessable(`CSV tidak valid pada baris ${(first.row ?? 0) + 2}: ${first.message}`);
+  }
+
+  const rows: NumberedSheetRow[] = [];
+  parsed.data.forEach((raw, index) => {
+    const cells = { ...raw };
+    // Baris ragged menumpuk sel kelebihan di kunci ini - bukan kolom template.
+    delete cells.__parsed_extra;
+    const data = normalizeRow(cells);
+    if (isBlankRow(data)) return;
+    rows.push({ rowNumber: index + 2, data });
+  });
+  return rows;
+}
+
+function parseExcelNumbered(buffer: Buffer): NumberedSheetRow[] {
+  // `sheetRows` membatasi ekspansi saat parsing - tanpa ini, workbook zip
+  // 5 MB yang dikustom (rasio deflate bisa >1000:1) bisa mengembang menjadi
+  // jutaan baris di memori (zip bomb). +2 (bukan +1) karena satu slot dipakai
+  // baris header: dengan +1 berkas kelebihan justru terpotong tepat di
+  // MAX_ROWS baris data dan guard batas di bawah tidak pernah menyala.
+  const workbook = XLSX.read(buffer, { type: 'buffer', sheetRows: MAX_ROWS + 2 });
+  const sheetName = workbook.SheetNames[0];
+  if (!sheetName) throw ApiError.unprocessable('Workbook tidak memiliki sheet');
+  const sheet = workbook.Sheets[sheetName]!;
+
+  // Bentuk AOA + blankrows: indeks array selalu sejajar baris sheet sehingga
+  // nomor baris jujur (bentuk object membuang baris kosong diam-diam).
+  const aoa = XLSX.utils.sheet_to_json<unknown[]>(sheet, {
+    header: 1,
+    defval: '',
+    raw: false,
+    blankrows: true,
+  });
+  if (aoa.length === 0) return [];
+
+  const offset = sheet['!ref'] ? XLSX.utils.decode_range(sheet['!ref']).s.r : 0;
+  const headers = (aoa[0] ?? []).map((cell) => normalizeHeader(String(cell ?? '')));
+
+  const rows: NumberedSheetRow[] = [];
+  for (let index = 1; index < aoa.length; index += 1) {
+    const cells = aoa[index] ?? [];
+    const data: SheetRow = {};
+    headers.forEach((header, column) => {
+      if (!header) return;
+      const value = cells[column];
+      data[header] = value === null || value === undefined ? '' : String(value).trim();
+    });
+    if (isBlankRow(data)) continue;
+    rows.push({ rowNumber: offset + index + 1, data });
+  }
+  return rows;
+}
+
+/** Deteksi format dari ISI berkas lalu parse menjadi baris bernomor. */
+function parseNumberedBuffer(buffer: Buffer): NumberedSheetRow[] {
+  // XLSX adalah arsip zip (magic PK\x03\x04); OLE2 = .xls lawas; selain itu
+  // diperlakukan sebagai CSV teks. Berkas .csv bernama tapi berisi zip ikut
+  // terdeteksi aman karena keputusan diambil dari magic byte, bukan nama/MIME.
+  const isZip =
+    buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
+  if (!isZip && !isOle2(buffer)) return parseCsvNumbered(buffer);
+
+  const ole2 = isOle2(buffer);
+  try {
+    return parseExcelNumbered(buffer);
+  } catch {
+    throw ApiError.unprocessable(
+      ole2
+        ? 'Berkas .xls lama tidak dapat dibaca; simpan ulang sebagai .xlsx lalu unggah kembali'
+        : 'Workbook Excel tidak dapat dibaca',
+    );
+  }
+}
+
+/** Ambil file dari multipart form-data beserta nomor baris asli tiap baris. */
+export async function readNumberedSheetFromForm(
   formData: FormData,
   fieldName = 'file',
-): Promise<{ fileName: string; rows: SheetRow[] }> {
+): Promise<NumberedSheet> {
   const file = formData.get(fieldName);
   if (!(file instanceof File)) {
     throw ApiError.unprocessable(`Field "${fieldName}" wajib diisi dengan berkas CSV atau Excel`);
@@ -60,14 +177,7 @@ export async function readSheetFromForm(
   }
 
   const buffer = Buffer.from(await file.arrayBuffer());
-
-  // Format diputuskan dari ISI berkas, bukan dari nama/MIME yang dikontrol
-  // pengunggah. XLSX adalah arsip zip (magic PK\x03\x04); selain itu diperlakukan
-  // sebagai CSV teks. Berkas .csv bernama tapi berisi zip ikut terdeteksi aman.
-  const isZip =
-    buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b && buffer[2] === 0x03 && buffer[3] === 0x04;
-
-  const rows = isZip ? parseExcel(buffer) : parseCsv(buffer);
+  const rows = parseNumberedBuffer(buffer);
 
   if (rows.length === 0) {
     throw ApiError.unprocessable('Berkas tidak memiliki baris data');
@@ -77,6 +187,15 @@ export async function readSheetFromForm(
   }
 
   return { fileName: file.name.slice(0, 255), rows };
+}
+
+/** Ambil file dari multipart form-data yang sudah ter-parse. */
+export async function readSheetFromForm(
+  formData: FormData,
+  fieldName = 'file',
+): Promise<{ fileName: string; rows: SheetRow[] }> {
+  const sheet = await readNumberedSheetFromForm(formData, fieldName);
+  return { fileName: sheet.fileName, rows: sheet.rows.map((row) => row.data) };
 }
 
 /** Ambil file dari request multipart dan ubah menjadi array baris. */
@@ -90,36 +209,15 @@ export async function readUploadedSheet(
   return readSheetFromForm(formData, fieldName);
 }
 
-function parseCsv(buffer: Buffer): SheetRow[] {
-  const parsed = Papa.parse<Record<string, unknown>>(buffer.toString('utf8'), {
-    header: true,
-    skipEmptyLines: 'greedy',
-    transformHeader: normalizeHeader,
+/** Seperti readUploadedSheet, tetapi nomor baris asli ikut terbawa. */
+export async function readNumberedSheet(
+  request: Request,
+  fieldName = 'file',
+): Promise<NumberedSheet> {
+  const formData = await request.formData().catch(() => {
+    throw ApiError.unprocessable('Request harus berupa multipart/form-data');
   });
-
-  if (parsed.errors.length > 0) {
-    const first = parsed.errors[0]!;
-    throw ApiError.unprocessable(`CSV tidak valid pada baris ${(first.row ?? 0) + 2}: ${first.message}`);
-  }
-
-  return parsed.data.map(normalizeRow);
-}
-
-function parseExcel(buffer: Buffer): SheetRow[] {
-  // `sheetRows` membatasi ekspansi saat parsing - tanpa ini, workbook zip
-  // 5 MB yang dikustom (rasio deflate bisa >1000:1) bisa mengembang menjadi
-  // jutaan baris di memori (zip bomb). Batasi satu baris di atas MAX_ROWS
-  // agar pemeriksaan batas di pemanggil tetap memberi pesan yang benar.
-  const workbook = XLSX.read(buffer, { type: 'buffer', sheetRows: MAX_ROWS + 1 });
-  const sheetName = workbook.SheetNames[0];
-  if (!sheetName) throw ApiError.unprocessable('Workbook tidak memiliki sheet');
-
-  const raw = XLSX.utils.sheet_to_json<Record<string, unknown>>(workbook.Sheets[sheetName]!, {
-    defval: '',
-    raw: false,
-  });
-
-  return raw.map(normalizeRow);
+  return readNumberedSheetFromForm(formData, fieldName);
 }
 
 export function assertColumns(rows: SheetRow[], requiredColumns: string[]): void {

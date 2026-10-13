@@ -32,6 +32,7 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       randomizeAnswers: true,
       passingScore: true,
       showResultToStudent: true,
+      agama: true,
       createdAt: true,
       creator: { select: { id: true, name: true } },
       targets: {
@@ -89,6 +90,7 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
     scheduledEndAt: body.scheduledEndAt,
     classIds: body.targets.map((target) => target.classId).filter((v): v is number => v !== undefined),
     studentIds: body.targets.map((target) => target.studentId).filter((v): v is number => v !== undefined),
+    agama: body.agama ?? null,
     excludeQuizId: quizId,
   });
   if (conflicts.length > 0) {
@@ -114,6 +116,7 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
         randomizeAnswers: body.randomizeAnswers,
         passingScore: body.passingScore,
         showResultToStudent: body.showResultToStudent,
+        agama: body.agama ?? null,
       },
     });
     await tx.quizTarget.deleteMany({ where: { quizId } });

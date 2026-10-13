@@ -1,11 +1,11 @@
 import { z } from 'zod';
-import { emailSchema, idSchema, passwordSchema, paginationSchema } from './common';
+import { agamaSchema, emailSchema, idSchema, passwordSchema, paginationSchema } from './common';
 import { RoleName } from '../roles';
 
-export const roleSchema = z.enum([RoleName.ADMIN, RoleName.TEACHER, RoleName.STUDENT]);
+/** Re-export agar importer lama `validators/user` tetap berfungsi. */
+export { agamaSchema, AGAMA_VALUES } from './common';
 
-/** Agama siswa (data sensitif; lihat catatan di model Siswa). */
-export const agamaSchema = z.enum(['Islam', 'Kristen', 'Katolik', 'Hindu', 'Buddha', 'Khonghucu', 'Kepercayaan']);
+export const roleSchema = z.enum([RoleName.ADMIN, RoleName.TEACHER, RoleName.STUDENT]);
 
 const baseUserFields = {
   name: z.string().trim().min(3, 'Nama minimal 3 karakter').max(150),

@@ -18,6 +18,7 @@ export const GET = handle(async (request: Request) => {
 
   const where: Prisma.QuestionWhereInput = {
     ...(query.groupId ? { questionGroupId: query.groupId } : {}),
+    ...(query.subjectId ? { group: { subjectId: query.subjectId } } : {}),
     ...(query.type ? { type: query.type } : {}),
     ...(query.search ? { content: { contains: query.search, mode: 'insensitive' } } : {}),
   };
@@ -35,14 +36,20 @@ export const GET = handle(async (request: Request) => {
         type: true,
         points: true,
         createdAt: true,
-        group: { select: { id: true, title: true } },
+        group: { select: { id: true, title: true, subject: { select: { id: true, name: true } } } },
         _count: { select: { options: true } },
       },
       orderBy: { createdAt: 'desc' },
       skip: (query.page - 1) * query.perPage,
       take: query.perPage,
     }),
-    prisma.question.count({ where: { ...where, group: { status: 'active' } } }),
+    prisma.question.count({
+      where: {
+        ...where,
+        // Digabung, bukan ditimpa: `where` bisa memuat filter group.subjectId.
+        group: { status: 'active', ...(query.subjectId ? { subjectId: query.subjectId } : {}) },
+      },
+    }),
   ]);
 
   return ok(

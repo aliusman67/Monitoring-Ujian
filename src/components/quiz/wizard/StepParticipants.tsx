@@ -8,6 +8,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
+import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input, Select } from '@/components/ui/Field';
 import { Icon } from '@/components/quiz/Icon';
@@ -80,6 +81,35 @@ export function StepParticipants({
   const classIds = useMemo(() => new Set(draft.classIds), [draft.classIds]);
   const studentIds = useMemo(() => new Set(draft.studentIds), [draft.studentIds]);
 
+  // Perkiraan peserta quiz ber-agama (agregat dari server) agar guru melihat
+  // dampak filter sebelum publish; debounce mengikuti perubahan target.
+  const [expected, setExpected] = useState<number | null>(null);
+  useEffect(() => {
+    if (!draft.agama || (draft.classIds.length === 0 && draft.studentIds.length === 0)) {
+      setExpected(null);
+      return;
+    }
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      api
+        .get<{ count: number }>('/api/quizzes/participant-count', {
+          classIds: draft.classIds.join(',') || undefined,
+          studentIds: draft.studentIds.join(',') || undefined,
+          agama: draft.agama || undefined,
+        })
+        .then(({ data }) => {
+          if (!cancelled) setExpected(data.count);
+        })
+        .catch(() => {
+          if (!cancelled) setExpected(null);
+        });
+    }, 400);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [draft.agama, draft.classIds, draft.studentIds]);
+
   function toggleClass(id: number) {
     const next = classIds.has(id)
       ? draft.classIds.filter((value) => value !== id)
@@ -102,6 +132,18 @@ export function StepParticipants({
 
   return (
     <div className="flex flex-col gap-5">
+      {draft.agama && expected !== null ? (
+        <Callout
+          tone={expected === 0 ? 'warning' : 'info'}
+          title={`Perkiraan peserta: ${expected} siswa`}
+        >
+          Hanya siswa beragama {draft.agama} dari target terpilih yang menerima quiz ini saat
+          diterbitkan.
+          {expected === 0
+            ? ' Tidak ada siswa cocok — publish akan ditolak sampai profil agama diisi atau target diubah.'
+            : ''}
+        </Callout>
+      ) : null}
       <WizardPanel
         title="Kelas yang diundang"
         actions={

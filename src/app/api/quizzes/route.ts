@@ -48,6 +48,7 @@ export const GET = handle(async (request: Request) => {
         scheduledEndAt: true,
         maxViolations: true,
         passingScore: true,
+        agama: true,
         createdAt: true,
         creator: { select: { id: true, name: true } },
         _count: { select: { participants: true } },
@@ -88,6 +89,7 @@ export const POST = handle(async (request: Request) => {
     scheduledEndAt: body.scheduledEndAt,
     classIds: body.targets.map((target) => target.classId).filter((v): v is number => v !== undefined),
     studentIds: body.targets.map((target) => target.studentId).filter((v): v is number => v !== undefined),
+    agama: body.agama ?? null,
   });
   if (conflicts.length > 0) {
     throw ApiError.conflict('Jadwal bentrok dengan quiz lain', { conflicts });
@@ -115,6 +117,7 @@ export const POST = handle(async (request: Request) => {
         randomizeAnswers: body.randomizeAnswers,
         passingScore: body.passingScore,
         showResultToStudent: body.showResultToStudent,
+        agama: body.agama ?? null,
         status: 'draft',
         targets: {
           create: body.targets.map((target) => ({

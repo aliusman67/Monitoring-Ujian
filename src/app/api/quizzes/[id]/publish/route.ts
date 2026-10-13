@@ -24,6 +24,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
       id: true,
       status: true,
       createdBy: true,
+      agama: true,
       scheduledStartAt: true,
       scheduledEndAt: true,
       targets: { select: { classId: true, studentId: true } },
@@ -50,6 +51,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     scheduledEndAt: quiz.scheduledEndAt,
     classIds: quiz.targets.map((t) => t.classId).filter((v): v is number => v !== null),
     studentIds: quiz.targets.map((t) => t.studentId).filter((v): v is number => v !== null),
+    agama: quiz.agama,
     excludeQuizId: quizId,
   });
   if (conflicts.length > 0) {
@@ -59,6 +61,14 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
   const participantCount = await prisma.$transaction(async (tx) => {
     await refreshSnapshots(tx, quizId);
     const count = await materializeParticipants(tx, quizId);
+    // Quiz ber-agama tanpa satu pun peserta cocok = kesalahan konfigurasi
+    // (profil agama belum diisi / target keliru). Lempar di dalam transaksi
+    // agar status tidak berubah.
+    if (quiz.agama && count === 0) {
+      throw ApiError.unprocessable(
+        `Tidak ada siswa beragama ${quiz.agama} pada target quiz ini; periksa profil siswa atau target peserta`,
+      );
+    }
     await tx.quiz.update({ where: { id: quizId }, data: { status: 'scheduled' } });
     return count;
   });

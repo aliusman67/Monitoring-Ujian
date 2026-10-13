@@ -9,6 +9,8 @@ export interface QuizListItem {
   maxViolations?: number;
   passingScore?: number;
   participantCount?: number;
+  /** Pembatasan peserta per agama; null = semua agama. */
+  agama?: string | null;
   creator?: { id: number; name: string };
 }
 
@@ -35,6 +37,7 @@ export interface QuizDetail extends QuizListItem {
   randomizeQuestions?: boolean;
   randomizeAnswers?: boolean;
   showResultToStudent?: boolean;
+  agama?: string | null;
   targets?: QuizTarget[];
   questions?: QuizQuestionRef[];
 }
@@ -50,6 +53,7 @@ export interface QuizSaveBody {
   randomizeAnswers: boolean;
   passingScore: number;
   showResultToStudent: boolean;
+  agama?: string | null;
   targets: Array<{ classId?: number; studentId?: number }>;
   questions: Array<{ sourceQuestionId: number; points?: number }>;
 }

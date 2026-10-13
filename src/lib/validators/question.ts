@@ -23,6 +23,7 @@ export const updateQuestionGroupSchema = createQuestionGroupSchema
 
 export const listQuestionGroupsSchema = paginationSchema.extend({
   status: z.enum(['active', 'archived']).optional(),
+  subjectId: idSchema.optional(),
 });
 
 /**
@@ -79,11 +80,15 @@ export const createQuestionSchema = z
 
 export const listQuestionsSchema = paginationSchema.extend({
   groupId: idSchema.optional(),
+  /** Filter lewat kelompok: soal milik kelompok bermapel ini. */
+  subjectId: idSchema.optional(),
   type: questionTypeSchema.optional(),
 });
 
 export const importQuestionsQuerySchema = z.object({
-  groupId: idSchema,
+  // groupId kanonik dikirim sebagai field form-data multipart; query hanya
+  // fallback kompatibel-kembali untuk klien lama (docs/WEB_CONTRACT.md).
+  groupId: idSchema.optional(),
 });
 
 export const questionTemplateQuerySchema = z.object({

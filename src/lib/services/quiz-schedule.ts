@@ -54,6 +54,8 @@ export async function findScheduleConflicts(params: {
   classIds: number[];
   /** id tabel siswa */
   studentIds: number[];
+  /** Agama quiz yang sedang dicek; NULL = semua agama. */
+  agama?: string | null;
   excludeQuizId?: number;
 }): Promise<ScheduleConflict[]> {
   const candidates = await prisma.quiz.findMany({
@@ -68,6 +70,7 @@ export async function findScheduleConflicts(params: {
       title: true,
       scheduledStartAt: true,
       scheduledEndAt: true,
+      agama: true,
       targets: { select: { classId: true, studentId: true } },
     },
   });
@@ -88,6 +91,13 @@ export async function findScheduleConflicts(params: {
         candidate.scheduledEndAt,
       )
     ) {
+      continue;
+    }
+
+    // Dua quiz ber-agama berbeda menyentuh kohort siswa yang saling lepas
+    // (peserta difilter saat publish) sehingga boleh berjalan paralel.
+    // Bila salah satu tanpa agama, aturan lama tetap berlaku.
+    if (params.agama && candidate.agama && params.agama !== candidate.agama) {
       continue;
     }
 

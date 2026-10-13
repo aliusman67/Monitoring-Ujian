@@ -45,6 +45,11 @@ export function StepReview({
           {classNames.length ? `Kelas: ${classNames.join(', ')}` : 'Belum ada kelas dipilih'}
           {draft.studentIds.length ? ` · ${draft.studentIds.length} siswa individu` : ''}
         </SummaryRow>
+        <SummaryRow term="Agama peserta">
+          {draft.agama
+            ? `Hanya siswa beragama ${draft.agama}`
+            : 'Semua agama'}
+        </SummaryRow>
         <SummaryRow term="Perlindungan">
           Maks. {draft.maxViolations || 0} pelanggaran · ambang lulus {draft.passingScore || 0}
         </SummaryRow>

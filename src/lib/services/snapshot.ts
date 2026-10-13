@@ -99,8 +99,17 @@ export async function materializeParticipants(tx: Tx, quizId: number): Promise<n
   const siswaIds = [...entries.keys()];
   if (siswaIds.length === 0) return 0;
 
+  const quiz = await tx.quiz.findUnique({ where: { id: quizId }, select: { agama: true } });
+
+  // Quiz ber-agama: hanya siswa dengan agama yang cocok menjadi peserta —
+  // roster kelas maupun target siswa langsung sama-sama lewat `siswaIds`.
+  // Siswa tanpa agama TIDAK diikutkan (match ketat): profil agama diisi
+  // admin/guru, dan ujian agama tidak boleh diam-diam menjaring profil kosong.
   const siswa = await tx.siswa.findMany({
-    where: { id: { in: siswaIds } },
+    where: {
+      id: { in: siswaIds },
+      ...(quiz?.agama ? { agama: quiz.agama } : {}),
+    },
     select: { id: true, userId: true },
   });
 

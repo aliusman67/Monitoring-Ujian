@@ -393,6 +393,12 @@ model Quiz {
   /// tahun ajaran aktif oleh migrasi)
   academicYearId Int? @map("academic_year_id")
 
+  /// Pembatasan peserta berdasarkan agama siswa (NULL = semua agama).
+  /// Difilter saat publish di materializeParticipants; siswa tanpa agama
+  /// tidak diikutkan quiz ber-agama. Gaya sama dengan Siswa.agama:
+  /// VarChar nullable tervalidasi Zod, BUKAN enum Prisma.
+  agama String? @db.VarChar(30)
+
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
 

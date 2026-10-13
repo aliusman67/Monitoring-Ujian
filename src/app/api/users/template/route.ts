@@ -14,7 +14,7 @@ export const GET = handle(async (request: Request) => {
   const columns =
     query.role === RoleName.STUDENT
       ? [
-          { nis: '20251001', nama: 'Contoh Siswa', email: 'siswa@sekolah.sch.id', kelas: '7A', jenis_kelamin: 'L' },
+          { nis: '20251001', nama: 'Contoh Siswa', email: 'siswa@sekolah.sch.id', kelas: '7A', jenis_kelamin: 'L', agama: 'Islam' },
         ]
       : [
           {

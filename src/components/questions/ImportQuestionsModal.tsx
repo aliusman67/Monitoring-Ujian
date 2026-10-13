@@ -21,8 +21,9 @@ export function ImportQuestionsModal({ open, onClose, groups, onImported }: Impo
     <Modal
       open={open}
       onClose={onClose}
-      title="Import Soal"
-      description="Unggah soal pilihan ganda beserta opsi, kunci jawaban, dan bobot poin."
+      title="Import bank soal"
+      description="Unggah CSV/Excel sesuai format template pilihan ganda."
+      size="lg"
     >
       <ImportQuestionsForm groups={groups} onCancel={onClose} onImported={onImported} />
     </Modal>
