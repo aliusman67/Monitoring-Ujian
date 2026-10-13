@@ -34,9 +34,13 @@ export const POST = handle(async (request: Request) => {
     throw ApiError.unprocessable('Request harus berupa multipart/form-data');
   });
   const defaultPasswordField = formData.get('defaultPassword');
-  const defaultPassword = importDefaultPasswordFieldSchema.parse(
-    typeof defaultPasswordField === 'string' ? defaultPasswordField : '',
-  );
+  if (typeof defaultPasswordField !== 'string' || defaultPasswordField === '') {
+    throw ApiError.unprocessable(
+      'Password awal (defaultPassword) wajib diisi untuk akun baru',
+      { defaultPassword: 'Wajib diisi' },
+    );
+  }
+  const defaultPassword = importDefaultPasswordFieldSchema.parse(defaultPasswordField);
 
   const { fileName, rows } = await readSheetFromForm(formData, 'file');
   const isStudent = query.role === RoleName.STUDENT;
@@ -52,12 +56,19 @@ export const POST = handle(async (request: Request) => {
     : [];
   const classByName = new Map(classes.map((c) => [c.name.toLowerCase(), c.id]));
 
-  // Pengguna yang sudah ada, dikunci oleh username (= nis/nip).
+  // Pengguna yang sudah ada, dikunci oleh username (= nis/nip). Kunci peta
+  // dinormalkan ke huruf kecil karena login mencocokkan identifier secara
+  // case-insensitive — tanpa ini baris dengan NIS/NIP berbeda kapitalisasi
+  // lolos cek duplikat lalu membuat akun kembar.
   const existing = await prisma.user.findMany({
-    where: { OR: rows.map((row) => ({ username: (row.nis ?? row.nip ?? '').toLowerCase() })) },
+    where: {
+      OR: rows.map((row) => ({
+        username: { equals: (row.nis ?? row.nip ?? '').trim().toLowerCase(), mode: 'insensitive' as const },
+      })),
+    },
     select: { id: true, username: true },
   });
-  const existingByUsername = new Map(existing.map((u) => [u.username, u.id]));
+  const existingByUsername = new Map(existing.map((u) => [u.username.toLowerCase(), u.id]));
 
   const errors: RowError[] = [];
   let successRows = 0;
@@ -72,8 +83,12 @@ export const POST = handle(async (request: Request) => {
       errors.push({ row: rowNumber, message: 'Kolom nis/nip dan nama wajib diisi', data: redactRowData(row) });
       continue;
     }
-    if (!isStudent && key.length < 3) {
-      errors.push({ row: rowNumber, message: 'NIP minimal 3 karakter', data: redactRowData(row) });
+    if (key.length < 3) {
+      errors.push({
+        row: rowNumber,
+        message: `${isStudent ? 'NIS' : 'NIP'} minimal 3 karakter`,
+        data: redactRowData(row),
+      });
       continue;
     }
 

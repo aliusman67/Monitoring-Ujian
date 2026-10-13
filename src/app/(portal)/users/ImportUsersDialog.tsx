@@ -4,15 +4,20 @@
  * Dialog Impor Pengguna — slicing Figma 5:1715 (layar "Impor pengguna —
  * pravalidasi"). Unduh template per role (GET /api/users/template), unggah
  * berkas xlsx (POST /api/users/import?role=), lalu tampilkan hasil.
+ *
+ * Server mewajibkan field multipart `defaultPassword` (password awal semua
+ * akun yang dibuat — min. 8 karakter, huruf + angka) dan menerima query
+ * `upsert` untuk memperbarui akun dengan NIS/NIP yang sudah ada.
  */
 
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
-import { Select } from '@/components/ui/Field';
+import { PasswordInput, Select } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
 import { ApiRequestError, apiDownload, api, saveBlob } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
+import { LIMITS } from '@/lib/form-limits';
 
 const ROLE_OPTIONS = [
   { value: 'siswa', label: 'Siswa' },
@@ -20,10 +25,31 @@ const ROLE_OPTIONS = [
   { value: 'admin', label: 'Admin' },
 ];
 
+interface RowError {
+  row: number;
+  message: string;
+  data?: Record<string, string>;
+}
+
+interface ImportResult {
+  totalRows: number;
+  successRows: number;
+  failedRows: number;
+  errors: RowError[];
+}
+
 function formatSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
+}
+
+/** Cermin passwordSchema server: min 8 karakter, memuat huruf dan angka. */
+function validatePassword(password: string): string | null {
+  if (password.length < 8) return 'Password minimal 8 karakter';
+  if (!/[A-Za-z]/.test(password)) return 'Password harus memuat huruf';
+  if (!/[0-9]/.test(password)) return 'Password harus memuat angka';
+  return null;
 }
 
 export function ImportUsersDialog({
@@ -37,15 +63,21 @@ export function ImportUsersDialog({
 }) {
   const [role, setRole] = useState('siswa');
   const [file, setFile] = useState<File | null>(null);
+  const [defaultPassword, setDefaultPassword] = useState('');
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const [upsert, setUpsert] = useState(false);
   const [dragging, setDragging] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<Record<string, unknown> | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     if (!open) return;
     setFile(null);
+    setDefaultPassword('');
+    setPasswordError(null);
+    setUpsert(false);
     setError(null);
     setResult(null);
     setBusy(false);
@@ -76,19 +108,38 @@ export function ImportUsersDialog({
       setError('Pilih berkas Excel terlebih dahulu.');
       return;
     }
+    const pwdIssue = validatePassword(defaultPassword);
+    if (pwdIssue) {
+      setPasswordError(pwdIssue);
+      setError('Perbaiki password awal sebelum mengimpor.');
+      return;
+    }
     setBusy(true);
     setError(null);
+    setPasswordError(null);
     try {
       const form = new FormData();
       form.append('file', file);
-      const { data } = await api.upload<Record<string, unknown>>('/api/users/import', form, { role });
-      setResult(data ?? {});
-      onDone();
+      // Wajib: dipakai server sebagai password awal setiap akun baru.
+      form.append('defaultPassword', defaultPassword);
+      const { data } = await api.upload<ImportResult>('/api/users/import', form, {
+        role,
+        upsert: upsert ? 'true' : 'false',
+      });
+      setResult(data);
+      if (data.successRows > 0) onDone();
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setError(err.body.message);
-        const details = err.body.details;
-        if (details && typeof details === 'object') setResult(details as Record<string, unknown>);
+        const details = err.body.details as Partial<ImportResult> | undefined;
+        if (details && Array.isArray(details.errors)) {
+          setResult({
+            totalRows: details.totalRows ?? 0,
+            successRows: details.successRows ?? 0,
+            failedRows: details.failedRows ?? 0,
+            errors: details.errors,
+          });
+        }
       } else {
         setError('Tidak dapat menghubungi server. Coba lagi.');
       }
@@ -96,10 +147,6 @@ export function ImportUsersDialog({
       setBusy(false);
     }
   }
-
-  const resultPills = result
-    ? Object.entries(result).filter(([, value]) => typeof value === 'number')
-    : [];
 
   return (
     <Modal
@@ -177,14 +224,65 @@ export function ImportUsersDialog({
           </div>
         ) : null}
 
+        {/* Password awal akun baru — wajib dikirim ke server */}
+        <PasswordInput
+          label="Password awal untuk akun baru"
+          value={defaultPassword}
+          onChange={(e) => {
+            setDefaultPassword(e.target.value);
+            setPasswordError(null);
+          }}
+          placeholder="Min. 8 karakter, kombinasi huruf & angka"
+          maxLength={LIMITS.password}
+          error={passwordError ?? undefined}
+          hint="Setiap pengguna baru dari impor ini memakai password awal ini dan wajib menggantinya saat pertama login."
+        />
+
+        {/* Perilaku duplikat */}
+        <label className="flex cursor-pointer items-start gap-3 rounded-field border border-line bg-surface-soft p-4">
+          <input
+            type="checkbox"
+            checked={upsert}
+            onChange={(e) => setUpsert(e.target.checked)}
+            className="mt-0.5 size-4 accent-[var(--color-primary)]"
+          />
+          <span className="flex min-w-0 flex-col gap-0.5">
+            <span className="text-sm font-semibold text-ink">Perbarui akun yang sudah ada</span>
+            <span className="text-[13px] text-muted">
+              Bila {role === 'siswa' ? 'NIS' : 'NIP'} sudah terdaftar, data nama/email/kelas akan
+              diperbarui. Tanpa opsi ini, baris duplikat dilewati dan dilaporkan.
+            </span>
+          </span>
+        </label>
+
         {/* Hasil */}
-        {resultPills.length > 0 ? (
-          <div className="flex flex-wrap items-center gap-2">
-            {resultPills.map(([key, value]) => (
-              <Badge key={key} tone={/fail|error|invalid|tolak/i.test(key) ? 'danger' : 'primary'}>
-                {String(value)} {key}
-              </Badge>
-            ))}
+        {result ? (
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone="neutral">{result.totalRows} baris</Badge>
+              <Badge tone="primary">{result.successRows} berhasil</Badge>
+              {result.failedRows > 0 ? <Badge tone="danger">{result.failedRows} gagal</Badge> : null}
+            </div>
+            {result.errors.length > 0 ? (
+              <div className="max-h-48 overflow-y-auto rounded-field border border-line">
+                <table className="w-full text-left text-[13px]">
+                  <thead className="sticky top-0 bg-surface-soft text-xs text-muted">
+                    <tr>
+                      <th className="w-16 px-3 py-2 font-semibold">Baris</th>
+                      <th className="px-3 py-2 font-semibold">Kesalahan</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-line">
+                    {result.errors.map((rowError, index) => (
+                      <tr key={`${rowError.row}-${index}`} className="bg-danger-soft/40">
+                        <td className="px-3 py-2 font-semibold text-ink">{rowError.row}</td>
+                        <td className="px-3 py-2 text-danger">{rowError.message}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : null}
           </div>
         ) : null}
 
@@ -200,7 +298,8 @@ export function ImportUsersDialog({
           <div className="flex min-w-0 flex-1 flex-col gap-1">
             <p className="text-sm leading-[1.45] font-semibold text-warning">Periksa sebelum menyimpan</p>
             <p className="text-[13px] leading-[1.45] text-ink">
-              Impor menimpa akun dengan NIS/NIP yang sama. Pastikan role pada template sesuai.
+              Pastikan role pada template sesuai. Akun baru langsung ditambahkan saat impor berhasil;
+              baris yang tidak valid dilewati dan dilaporkan di atas.
             </p>
           </div>
         </div>

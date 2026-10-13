@@ -58,6 +58,10 @@ export default function QuestionsPage() {
   const [detailId, setDetailId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuestionListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [subjectDialogOpen, setSubjectDialogOpen] = useState(false);
+  const [newSubjectName, setNewSubjectName] = useState('');
+  const [savingSubject, setSavingSubject] = useState(false);
+  const [subjectError, setSubjectError] = useState<string | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -146,6 +150,36 @@ export default function QuestionsPage() {
       setError(err instanceof ApiRequestError ? err.body.message : 'Gagal mengunduh template.');
     } finally {
       setDownloading(false);
+    }
+  }
+
+  /** Buat mapel baru (POST /api/subjects) lalu aktifkan sebagai filter mapel. */
+  async function createSubject() {
+    const name = newSubjectName.trim();
+    if (name.length < 2) {
+      setSubjectError('Nama mata pelajaran minimal 2 karakter.');
+      return;
+    }
+    setSavingSubject(true);
+    setSubjectError(null);
+    try {
+      const { data } = await api.post<{ id: number; name: string }>('/api/subjects', { name });
+      setSubjects((current) =>
+        current.some((subject) => subject.id === data.id)
+          ? current
+          : [...current, data].sort((a, b) => a.name.localeCompare(b.name, 'id')),
+      );
+      setSubjectId(String(data.id));
+      setGroupId('');
+      setPage(1);
+      setSubjectDialogOpen(false);
+      setNewSubjectName('');
+    } catch (err) {
+      setSubjectError(
+        err instanceof ApiRequestError ? err.body.message : 'Gagal membuat mata pelajaran.',
+      );
+    } finally {
+      setSavingSubject(false);
     }
   }
 
@@ -272,22 +306,38 @@ export default function QuestionsPage() {
           maxLength={LIMITS.search}
           trailing={<Icon name="search" size={18} />}
         />
-        <Select
-          label="Mapel"
-          value={subjectId}
-          onChange={(event) => {
-            setSubjectId(event.target.value);
-            setGroupId('');
-            setPage(1);
-          }}
-        >
-          <option value="">Semua mapel</option>
-          {subjects.map((subject) => (
-            <option key={subject.id} value={subject.id}>
-              {subject.name}
-            </option>
-          ))}
-        </Select>
+        <div className="flex min-w-0 flex-col gap-[7px]">
+          <span className="text-[13px] font-semibold text-ink">Mapel</span>
+          <div className="flex items-center gap-2">
+            <select
+              value={subjectId}
+              onChange={(event) => {
+                setSubjectId(event.target.value);
+                setGroupId('');
+                setPage(1);
+              }}
+              className="min-h-[46px] min-w-0 flex-1 rounded-field border border-line bg-surface px-3 py-[11px] text-[13px] text-ink transition-colors focus:border-primary focus:ring-2 focus:ring-primary/25 focus:outline-none"
+            >
+              <option value="">Semua mapel</option>
+              {subjects.map((subject) => (
+                <option key={subject.id} value={subject.id}>
+                  {subject.name}
+                </option>
+              ))}
+            </select>
+            <Button
+              variant="secondary"
+              className="h-[46px] shrink-0"
+              title="Buat mata pelajaran baru"
+              onClick={() => {
+                setSubjectError(null);
+                setSubjectDialogOpen(true);
+              }}
+            >
+              + Mapel
+            </Button>
+          </div>
+        </div>
         <Select
           label="Kelompok soal"
           value={groupId}
@@ -364,6 +414,45 @@ export default function QuestionsPage() {
         onImported={() => void load()}
       />
       <QuestionDetailModal questionId={detailId} onClose={() => setDetailId(null)} />
+
+      <Modal
+        open={subjectDialogOpen}
+        onClose={() => setSubjectDialogOpen(false)}
+        title="Buat Mata Pelajaran"
+        description="Mapel dipakai untuk mengelompokkan bank soal dan jenis ujian."
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setSubjectDialogOpen(false)} disabled={savingSubject}>
+              Batal
+            </Button>
+            <Button onClick={createSubject} loading={savingSubject}>
+              Simpan Mapel
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-3">
+          <Input
+            label="Nama mata pelajaran"
+            value={newSubjectName}
+            onChange={(event) => {
+              setNewSubjectName(event.target.value);
+              setSubjectError(null);
+            }}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') void createSubject();
+            }}
+            placeholder="mis. Matematika, Bahasa Indonesia"
+            maxLength={LIMITS.subjectName}
+            error={subjectError ?? undefined}
+          />
+          <p className="text-xs text-muted">
+            Setelah dibuat, pilih mapel ini saat membuat kelompok soal baru atau impor soal agar
+            ujian otomatis terkelompok per mata pelajaran.
+          </p>
+        </div>
+      </Modal>
 
       <Modal
         open={deleteTarget !== null}
