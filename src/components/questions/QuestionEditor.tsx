@@ -7,7 +7,7 @@
  * Bicara ke POST /api/questions & PUT /api/questions/{id} (WEB_CONTRACT).
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Button } from '@/components/ui/Button';
 import { RichText } from '@/components/ui/RichText';
 import { Input, Select, Textarea } from '@/components/ui/Field';
@@ -81,6 +81,8 @@ export interface QuestionEditorProps {
   mode: 'create' | 'edit';
   questionId?: number;
   groups: QuestionGroup[];
+  /** Daftar mapel untuk cascade mapel → kelompok soal. */
+  subjects: Array<{ id: number; name: string }>;
   initialGroupId?: number;
   onSaved: () => void;
   onCancel: () => void;
@@ -90,12 +92,20 @@ export function QuestionEditor({
   mode,
   questionId,
   groups,
+  subjects,
   initialGroupId,
   onSaved,
   onCancel,
 }: QuestionEditorProps) {
   const [loadingDetail, setLoadingDetail] = useState(mode === 'edit');
   const [groupId, setGroupId] = useState<number>(initialGroupId ?? groups[0]?.id ?? 0);
+  // '' = semua mapel; 'none' = kelompok lama tanpa mapel; selain itu id mapel.
+  const [subjectId, setSubjectId] = useState('');
+  const [extraGroups, setExtraGroups] = useState<QuestionGroup[]>([]);
+  const [newGroupOpen, setNewGroupOpen] = useState(false);
+  const [newGroupTitle, setNewGroupTitle] = useState('');
+  const [savingGroup, setSavingGroup] = useState(false);
+  const [groupError, setGroupError] = useState<string | null>(null);
   const [type, setType] = useState<QuestionType>('multiple_choice');
   const [content, setContent] = useState('');
   const [points, setPoints] = useState(4);
@@ -231,6 +241,61 @@ export function QuestionEditor({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode, questionId]);
 
+  const allGroups = useMemo(() => [...groups, ...extraGroups], [groups, extraGroups]);
+
+  // Mode edit: daftar kelompok bisa tiba setelah detail soal — selaraskan
+  // pilihan mapel dengan kelompok yang sedang dipakai sekali daftar siap.
+  useEffect(() => {
+    if (subjectId !== '' || !groupId || allGroups.length === 0) return;
+    const group = allGroups.find((item) => item.id === groupId);
+    if (group?.subjectId) setSubjectId(String(group.subjectId));
+  }, [allGroups, groupId, subjectId]);
+
+  const visibleGroups = useMemo(() => {
+    if (subjectId === '') return allGroups;
+    if (subjectId === 'none') return allGroups.filter((group) => !group.subjectId);
+    return allGroups.filter((group) => group.subjectId === Number(subjectId));
+  }, [allGroups, subjectId]);
+
+  function changeSubject(value: string) {
+    setSubjectId(value);
+    const list =
+      value === ''
+        ? allGroups
+        : value === 'none'
+          ? allGroups.filter((group) => !group.subjectId)
+          : allGroups.filter((group) => group.subjectId === Number(value));
+    if (!list.some((group) => group.id === groupId)) {
+      setGroupId(list[0]?.id ?? 0);
+    }
+  }
+
+  async function createGroup() {
+    const title = newGroupTitle.trim();
+    if (title.length < 3) {
+      setGroupError('Judul kelompok minimal 3 karakter.');
+      return;
+    }
+    setSavingGroup(true);
+    setGroupError(null);
+    try {
+      const { data } = await api.post<QuestionGroup>('/api/question-groups', {
+        title,
+        ...(subjectId !== '' && subjectId !== 'none' ? { subjectId: Number(subjectId) } : {}),
+      });
+      setExtraGroups((current) => [...current, data]);
+      setGroupId(data.id);
+      setNewGroupOpen(false);
+      setNewGroupTitle('');
+    } catch (error) {
+      setGroupError(
+        error instanceof ApiRequestError ? error.body.message : 'Gagal membuat kelompok soal.',
+      );
+    } finally {
+      setSavingGroup(false);
+    }
+  }
+
   const correctIndex = options.findIndex((option) => option.isCorrect);
 
   function updateOption(index: number, text: string) {
@@ -303,7 +368,7 @@ export function QuestionEditor({
 
   function validate(): boolean {
     const next: Record<string, string> = {};
-    if (!groupId) next.questionGroupId = 'Pilih kategori / mapel.';
+    if (!groupId) next.questionGroupId = 'Pilih kelompok soal.';
     if (!content.trim()) next.content = 'Isi pertanyaan soal.';
     if (!Number.isFinite(points) || points < 1) next.points = 'Bobot poin minimal 1.';
     if (type === 'multiple_choice') {
@@ -617,21 +682,62 @@ export function QuestionEditor({
               ))}
             </div>
           </div>
-          <Select
-            label="Kategori / Mapel *"
-            value={groupId || ''}
-            onChange={(event) => setGroupId(Number(event.target.value))}
-            error={errors.questionGroupId}
-          >
-            <option value="" disabled>
-              Pilih kategori
-            </option>
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.subject ? `${group.title} (${group.subject.name})` : group.title}
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Select
+              label="Mata pelajaran *"
+              value={subjectId}
+              onChange={(event) => changeSubject(event.target.value)}
+            >
+              <option value="">Semua mapel</option>
+              {subjects.map((subject) => (
+                <option key={subject.id} value={subject.id}>
+                  {subject.name}
+                </option>
+              ))}
+              <option value="none">Tanpa mapel (kelompok lama)</option>
+            </Select>
+            <Select
+              label="Kelompok soal *"
+              value={groupId || ''}
+              onChange={(event) => setGroupId(Number(event.target.value))}
+              error={errors.questionGroupId}
+            >
+              <option value="" disabled>
+                Pilih kelompok soal
               </option>
-            ))}
-          </Select>
+              {visibleGroups.map((group) => (
+                <option key={group.id} value={group.id}>
+                  {subjectId === '' && group.subject ? `${group.subject.name} / ${group.title}` : group.title}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setNewGroupOpen((current) => !current);
+                setGroupError(null);
+              }}
+              className="self-start text-xs font-semibold text-primary hover:underline"
+            >
+              + Kelompok baru
+            </button>
+            {newGroupOpen ? (
+              <div className="flex items-start gap-2">
+                <Input
+                  value={newGroupTitle}
+                  onChange={(event) => setNewGroupTitle(event.target.value)}
+                  placeholder="Judul kelompok (mis. Fungsi Kuadrat)"
+                  maxLength={LIMITS.groupTitle}
+                />
+                <Button type="button" variant="secondary" onClick={createGroup} loading={savingGroup}>
+                  Simpan
+                </Button>
+              </div>
+            ) : null}
+            {groupError ? <p className="text-xs text-danger">{groupError}</p> : null}
+          </div>
           <Input
             label="Bobot Poin *"
             type="number"

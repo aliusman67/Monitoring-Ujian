@@ -14,6 +14,7 @@ import { MaskIcon } from '@/components/portal/MaskIcon';
 import { ApiRequestError, api } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { LIMITS } from '@/lib/form-limits';
+import { AGAMA_VALUES } from '@/lib/validators/common';
 
 export type UserRole = 'admin' | 'guru' | 'siswa';
 
@@ -72,6 +73,7 @@ export function UserFormDialog({
   const [nip, setNip] = useState('');
   const [nis, setNis] = useState('');
   const [classId, setClassId] = useState('');
+  const [agama, setAgama] = useState('');
   const [password, setPassword] = useState('');
   const [formError, setFormError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -87,7 +89,20 @@ export function UserFormDialog({
     setNip(editing?.nip ?? '');
     setNis(editing?.nis ?? '');
     setClassId('');
+    setAgama('');
     setPassword('');
+  }, [open, editing]);
+
+  // Baris list sengaja tidak memuat agama (data sensitif) — prefill form edit
+  // diambil dari detail pengguna yang memang mengembalikannya.
+  useEffect(() => {
+    if (!open || !editing || editing.role !== 'siswa') return;
+    const controller = new AbortController();
+    api
+      .get<{ agama?: string | null }>(`/api/users/${editing.id}`, undefined, controller.signal)
+      .then(({ data }) => setAgama(data.agama ?? ''))
+      .catch(() => setAgama(''));
+    return () => controller.abort();
   }, [open, editing]);
 
   useEffect(() => {
@@ -111,6 +126,7 @@ export function UserFormDialog({
         if (role === 'siswa') {
           if (nis) body.nis = nis;
           if (classId) body.classId = Number(classId);
+          body.agama = agama || null;
         } else if (nip) {
           body.nip = nip;
         }
@@ -121,6 +137,7 @@ export function UserFormDialog({
         if (role === 'siswa') {
           body.nis = nis;
           if (classId) body.classId = Number(classId);
+          body.agama = agama || null;
         } else if (nip) {
           body.nip = nip;
         }
@@ -190,35 +207,51 @@ export function UserFormDialog({
         />
 
         {role === 'siswa' ? (
-          <div className="flex items-start gap-4 max-sm:flex-col">
-            <div className="min-w-0 flex-1">
-              <Input
-                label="NIS *"
-                value={nis}
-                onChange={(e) => setNis(e.target.value)}
-                error={fieldErrors.nis}
-                placeholder="contoh: 20251001"
-                maxLength={LIMITS.nis}
-                required
-              />
+          <>
+            <div className="flex items-start gap-4 max-sm:flex-col">
+              <div className="min-w-0 flex-1">
+                <Input
+                  label="NIS *"
+                  value={nis}
+                  onChange={(e) => setNis(e.target.value)}
+                  error={fieldErrors.nis}
+                  placeholder="contoh: 20251001"
+                  maxLength={LIMITS.nis}
+                  required
+                />
+              </div>
+              <div className="min-w-0 flex-1">
+                <Select
+                  label="Kelas *"
+                  value={classId}
+                  onChange={(e) => setClassId(e.target.value)}
+                  error={fieldErrors.classId}
+                  required
+                >
+                  <option value="">Pilih kelas</option>
+                  {classes.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.name}
+                    </option>
+                  ))}
+                </Select>
+              </div>
             </div>
-            <div className="min-w-0 flex-1">
-              <Select
-                label="Kelas *"
-                value={classId}
-                onChange={(e) => setClassId(e.target.value)}
-                error={fieldErrors.classId}
-                required
-              >
-                <option value="">Pilih kelas</option>
-                {classes.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.name}
-                  </option>
-                ))}
-              </Select>
-            </div>
-          </div>
+            <Select
+              label="Agama"
+              value={agama}
+              onChange={(e) => setAgama(e.target.value)}
+              error={fieldErrors.agama}
+              hint="Dipakai memisahkan peserta ujian per agama. Biarkan kosong bila belum diketahui."
+            >
+              <option value="">Belum diisi</option>
+              {AGAMA_VALUES.map((value) => (
+                <option key={value} value={value}>
+                  {value}
+                </option>
+              ))}
+            </Select>
+          </>
         ) : (
           <Input
             label={role === 'guru' ? 'NIP atau NIK' : 'NIK atau NIP'}

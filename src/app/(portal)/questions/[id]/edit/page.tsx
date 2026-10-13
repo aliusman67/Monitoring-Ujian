@@ -16,17 +16,20 @@ export default function EditQuestionPage() {
   const params = useParams<{ id: string }>();
   const questionId = Number(params?.id);
   const [groups, setGroups] = useState<QuestionGroup[]>([]);
+  const [subjects, setSubjects] = useState<Array<{ id: number; name: string }>>([]);
   const [groupsError, setGroupsError] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
       try {
-        const { data } = await api.get<QuestionGroup[]>('/api/question-groups', {
-          page: 1,
-          perPage: 100,
-        });
-        if (!cancelled) setGroups(Array.isArray(data) ? data : []);
+        const [groupsResult, subjectsResult] = await Promise.all([
+          api.get<QuestionGroup[]>('/api/question-groups', { page: 1, perPage: 100 }),
+          api.get<Array<{ id: number; name: string }>>('/api/subjects'),
+        ]);
+        if (cancelled) return;
+        setGroups(Array.isArray(groupsResult.data) ? groupsResult.data : []);
+        setSubjects(Array.isArray(subjectsResult.data) ? subjectsResult.data : []);
       } catch {
         if (!cancelled) setGroupsError(true);
       }
@@ -64,6 +67,7 @@ export default function EditQuestionPage() {
           mode="edit"
           questionId={questionId}
           groups={groups}
+          subjects={subjects}
           onSaved={() => router.push('/questions')}
           onCancel={() => router.push('/questions')}
         />

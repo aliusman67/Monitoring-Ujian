@@ -6,6 +6,7 @@ import {
   importDefaultPasswordFieldSchema,
   importUsersQuerySchema,
 } from '@/lib/validators/user';
+import { AGAMA_VALUES } from '@/lib/validators/common';
 import { roleId } from '@/lib/services/role-lookup';
 import { RoleName } from '@/lib/roles';
 import {
@@ -21,7 +22,7 @@ export const dynamic = 'force-dynamic';
 /**
  * POST /api/users/import?role=siswa|guru|admin - impor massal dari CSV/Excel.
  *
- * Kolom siswa : nis, nama, email?, kelas?, jenis_kelamin?
+ * Kolom siswa : nis, nama, email?, kelas?, jenis_kelamin?, agama?
  * Kolom staf  : nip, nama, email?, jenis_kelamin?
  * Password awal diambil dari field multipart `defaultPassword`.
  */
@@ -79,6 +80,23 @@ export const POST = handle(async (request: Request) => {
     const gender = row.jenis_kelamin?.trim().toUpperCase() === 'P' ? 'P' : row.jenis_kelamin?.trim().toUpperCase() === 'L' ? 'L' : null;
     const email = row.email?.trim() ? row.email.trim().toLowerCase() : null;
 
+    // Agama hanya berlaku untuk siswa; pencocokan longgar huruf besar/kecil.
+    let agama: string | null = null;
+    if (isStudent && row.agama?.trim()) {
+      const matched = AGAMA_VALUES.find(
+        (value) => value.toLowerCase() === row.agama!.trim().toLowerCase(),
+      );
+      if (!matched) {
+        errors.push({
+          row: rowNumber,
+          message: `Agama tidak dikenal (${AGAMA_VALUES.join('/')})`,
+          data: redactRowData(row),
+        });
+        continue;
+      }
+      agama = matched;
+    }
+
     try {
       const existingId = existingByUsername.get(key.toLowerCase());
       if (existingId && !query.upsert) {
@@ -103,7 +121,7 @@ export const POST = handle(async (request: Request) => {
         });
         userId = createdUser.id;
         if (isStudent) {
-          await prisma.siswa.create({ data: { userId, nis: key } });
+          await prisma.siswa.create({ data: { userId, nis: key, agama } });
         } else {
           await prisma.guru.create({ data: { userId, nip: key } });
         }
@@ -125,6 +143,10 @@ export const POST = handle(async (request: Request) => {
               prisma.studentClass.create({ data: { studentId: siswa.id, classId } }),
             ]);
           }
+        }
+        // Mode upsert: kolom agama yang diisi memperbarui profil siswa lama.
+        if (agama) {
+          await prisma.siswa.update({ where: { userId }, data: { agama } });
         }
       }
       successRows += 1;

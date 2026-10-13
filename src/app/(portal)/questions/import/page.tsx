@@ -40,8 +40,8 @@ export default function ImportQuestionsPage() {
   return (
     <div className="flex flex-col gap-6 p-6 lg:p-8">
       <PageHeader
-        title="Impor Bank Soal"
-        description="Unggah soal pilihan ganda beserta opsi, kunci jawaban, dan bobot poin."
+        title="Import bank soal"
+        description="Unggah CSV/Excel sesuai format template pilihan ganda."
       />
       {groupsError ? (
         <EmptyState

@@ -22,7 +22,7 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `POST /api/users` `{ role: 'admin'|'guru'|'siswa', name, username?, email?, password, nis?, nip?, classId?, phone?, gender? }` (username default = nis/nip untuk guru/siswa)
 - `GET /api/users/{id}`; `PATCH /api/users/{id}` (field sama, opsional; `status` untuk aktif/nonaktif); `DELETE /api/users/{id}` = nonaktifkan (`?hard=true` menolak bila ada riwayat ujian)
 - `POST /api/users/{id}/temporary-password` → `{ userId, name, temporaryPassword, mustChangeOnLogin, message }` — plaintext hanya pada respons ini; UI menampilkannya sekali di dialog lalu tidak bisa diminta ulang. Password lama memang tidak dapat dilihat (hash bcrypt satu arah)
-- `POST /api/users/import` multipart `file` + query `role`; `GET /api/users/template?role=` → blob xlsx
+- `POST /api/users/import` multipart `file` + query `role`; `GET /api/users/template?role=` → blob xlsx. Kolom opsional siswa: `agama` (Islam/Kristen/Katolik/Hindu/Buddha/Khonghucu/Kepercayaan, case-insensitive; nilai lain ⇒ baris dilewati)
 
 ## Kelas & tahun ajaran (admin; **GET kelas/roster juga guru** — wizard quiz butuh daftar kelas & siswa)
 - `GET /api/academic-years` → `[{ id, name, isActive, classCount }]`; `POST /api/academic-years` `{ name }`; `PATCH /api/academic-years/{id}/activate`
@@ -33,19 +33,24 @@ ID integer. Enum lowercase. Mutasi dari browser wajib header `x-csrf-token`
 - `POST /api/classes/{id}/students` `{ studentIds: number[] }`; `DELETE /api/classes/{id}/students?studentId=`
 
 ## Bank soal (guru/admin)
-- `GET /api/question-groups?page&search&status` → `[{ id, title, description, status, creator: { id, name }, questionCount, createdAt }]`
-- `POST /api/question-groups` `{ title, description? }`; `PATCH /api/question-groups/{id}` `{ title?, description?, status? }`; `DELETE` 409 bila masih berisi soal
-- `GET /api/questions?page&search&groupId&type` → `[{ id, content, type, points, group: { id, title }, optionCount, createdAt }]`; `meta` membawa `activeCount`/`draftCount` (footer "N soal · X aktif · Y draft")
+- `GET /api/question-groups?page&search&status&subjectId` → `[{ id, title, description, status, subjectId, subject: { id, name } | null, creator: { id, name }, questionCount, createdAt }]`
+- `POST /api/question-groups` `{ title, description?, subjectId? }`; `PATCH /api/question-groups/{id}` `{ title?, description?, status?, subjectId? }`; `DELETE` 409 bila masih berisi soal
+- `GET /api/subjects` → `[{ id, name }]` (master mapel read-only; dipakai cascade mapel → kelompok)
+- `GET /api/questions?page&search&groupId&subjectId&type` → `[{ id, content, type, points, group: { id, title, subject: { id, name } | null }, optionCount, createdAt }]`; `meta` membawa `activeCount`/`draftCount` (footer "N soal · X aktif · Y draft")
 - `GET /api/questions/{id}` → + `options: [{ id, optionLabel, optionText, isCorrect }]`, `explanation`, `imageUrl`
 - `POST /api/questions` / `PUT /api/questions/{id}` `{ questionGroupId, type: 'multiple_choice'|'essay', content, points, explanation?, imageUrl?, options?: [{ optionLabel, optionText, isCorrect }] }` (essay: tanpa options; MC: tepat satu isCorrect)
-- `DELETE /api/questions/{id}`; `GET /api/questions/template` blob; `POST /api/questions/import` multipart `file` + `groupId`
+- `DELETE /api/questions/{id}`; `GET /api/questions/template` blob (kolom: tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan)
+- `POST /api/questions/import/preview` multipart `file` (+`groupId` opsional) → pratinjau dry-run `{ fileName, totalRows, validCount, invalidCount, firstInvalidRow, truncated, rows[≤500]: [{ rowNumber, title, valid, message, points, type }] }` — TANPA write; nomor baris = baris sheet asli
+- `POST /api/questions/import` multipart `file` + `groupId` (**field form-data kanonik**; query `?groupId=` hanya fallback klien lama) → `{ jobId, totalRows, successRows, failedRows, errors[≤200] }`; baris invalid DILEWATI; **nol baris valid ⇒ 422** dengan detail sama; kolom `poin`/`bobot`/`points`/`skor` opsional (kosong → 1; rentang 0,25–1000; desimal koma diterima); duplikat dalam berkas / dalam kelompok ditolak per baris
 - **Rich text `content`**: subset markup toolbar — `**b** *i* __u__ - daftar $rumus$ [teks](https://…)`; dirender komponen `<RichText/>` (exam, hasil, modal, wizard preview pakai `stripRichText`). Simpan apa adanya; tanpa sanitasi HTML karena renderer tak pernah menyuntikkan markup mentah.
 - **Gambar soal**: form memanggil `POST /api/uploads/question-image` (multipart `file`, kirim via `api.upload`) → `{ url }`, nilai `url` itulah yang dikirim sebagai `imageUrl` ke POST/PUT questions. Browser WAJIB kompres dulu: resize sisi terpanjang ≤1600px + `canvas.toBlob('image/webp', 0.85)` (fallback jpeg). Base64 di `imageUrl` ditolak validasi server.
 
 ## Quiz (guru/admin)
-- `GET /api/quizzes?page&search&status` → `[{ id, title, status, scheduledStartAt, scheduledEndAt, maxViolations, passingScore, participantCount, creator: { id, name } }]`; `meta.statusCounts` = jumlah per status milik user (footer "1 berlangsung · 5 terjadwal · …")
-- `GET /api/quizzes/{id}` → detail draft: + `targets: [{ id, classId?, studentId?, class?: { id, name }, student?: { id, nis, name } }]`, `questions: [{ id, sourceQuestionId, questionOrder, type, content, points }]`, flag perlindungan
-- `POST /api/quizzes` & `PATCH /api/quizzes/{id}` `{ title, description?, scheduledStartAt, scheduledEndAt, maxViolations, randomizeQuestions, randomizeAnswers, passingScore, showResultToStudent, targets: [{ classId } | { studentId }][], questions: [{ sourceQuestionId, points? }][] }`
+- `GET /api/quizzes?page&search&status` → `[{ id, title, status, scheduledStartAt, scheduledEndAt, maxViolations, passingScore, agama, participantCount, creator: { id, name } }]`; `meta.statusCounts` = jumlah per status milik user (footer "1 berlangsung · 5 terjadwal · …")
+- `GET /api/quizzes/{id}` → detail draft: + `targets: [{ id, classId?, studentId?, class?: { id, name }, student?: { id, nis, name } }]`, `questions: [{ id, sourceQuestionId, questionOrder, type, content, points }]`, flag perlindungan, `agama`
+- `POST /api/quizzes` & `PATCH /api/quizzes/{id}` `{ title, description?, scheduledStartAt, scheduledEndAt, maxViolations, randomizeQuestions, randomizeAnswers, passingScore, showResultToStudent, agama?, targets: [{ classId } | { studentId }][], questions: [{ sourceQuestionId, points? }][] }`
+- `GET /api/quizzes/participant-count?classIds=&studentIds=&agama=` → `{ count }` (agregat; estimasi peserta wizard sebelum publish)
+- **Quiz ber-agama**: bila `agama` terisi, `publish` hanya mematerialisasi peserta yang `siswa.agama`-nya cocok (siswa tanpa agama TIDAK ikut); publish tanpa peserta cocok ⇒ 422. Dua quiz ber-agama BERBEDA boleh paralel (kohort lepas); agama NULL vs terisi tetap aturan bentrok lama.
 - Konflik jadwal saat create/PATCH/publish → 409 `details: { conflicts: [{ id, title, scheduledStartAt, scheduledEndAt }] }`
 - `POST /api/quizzes/{id}/publish` / `/start` / `/end`; `DELETE /api/quizzes/{id}` (draft = hapus, terpublish = batal)
 - `GET /api/quizzes/{id}/waiting-room` → `{ quiz, counts: { invited, joined, inProgress, total }, participants: [{ id, user: { id, name, username }, classId, status, joinedAt }] }`

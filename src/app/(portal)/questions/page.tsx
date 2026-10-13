@@ -44,9 +44,11 @@ export default function QuestionsPage() {
   const [rows, setRows] = useState<QuestionListItem[]>([]);
   const [meta, setMeta] = useState<PageMeta | null>(null);
   const [groups, setGroups] = useState<QuestionGroup[]>([]);
+  const [subjects, setSubjects] = useState<Array<{ id: number; name: string }>>([]);
   const [page, setPage] = useState(1);
   const [searchText, setSearchText] = useState('');
   const [search, setSearch] = useState('');
+  const [subjectId, setSubjectId] = useState('');
   const [groupId, setGroupId] = useState('');
   const [status, setStatus] = useState('');
   const [loading, setLoading] = useState(true);
@@ -69,13 +71,18 @@ export default function QuestionsPage() {
     let cancelled = false;
     (async () => {
       try {
-        const { data } = await api.get<QuestionGroup[]>('/api/question-groups', {
-          page: 1,
-          perPage: 100,
-        });
-        if (!cancelled) setGroups(Array.isArray(data) ? data : []);
+        const [groupsResult, subjectsResult] = await Promise.all([
+          api.get<QuestionGroup[]>('/api/question-groups', { page: 1, perPage: 100 }),
+          api.get<Array<{ id: number; name: string }>>('/api/subjects'),
+        ]);
+        if (cancelled) return;
+        setGroups(Array.isArray(groupsResult.data) ? groupsResult.data : []);
+        setSubjects(Array.isArray(subjectsResult.data) ? subjectsResult.data : []);
       } catch {
-        if (!cancelled) setGroups([]);
+        if (!cancelled) {
+          setGroups([]);
+          setSubjects([]);
+        }
       }
     })();
     return () => {
@@ -92,6 +99,7 @@ export default function QuestionsPage() {
         perPage: PER_PAGE,
         search: search || undefined,
         groupId: groupId || undefined,
+        subjectId: subjectId || undefined,
       });
       setRows(Array.isArray(result.data) ? result.data : []);
       setMeta(result.meta ?? null);
@@ -102,7 +110,7 @@ export default function QuestionsPage() {
     } finally {
       setLoading(false);
     }
-  }, [page, search, groupId]);
+  }, [page, search, groupId, subjectId]);
 
   useEffect(() => {
     void load();
@@ -113,6 +121,12 @@ export default function QuestionsPage() {
     for (const group of groups) map.set(group.id, group);
     return map;
   }, [groups]);
+
+  /** Kelompok pada select difilter mapel terpilih; "Semua mapel" = semuanya. */
+  const visibleGroups = useMemo(() => {
+    if (!subjectId) return groups;
+    return groups.filter((group) => group.subjectId === Number(subjectId));
+  }, [groups, subjectId]);
 
   const visibleRows = useMemo(() => {
     if (!status) return rows;
@@ -176,8 +190,15 @@ export default function QuestionsPage() {
     },
     {
       key: 'group',
-      header: 'Kategori / Mapel',
-      render: (row) => <span>{row.group?.title ?? '—'}</span>,
+      header: 'Kelompok (Mapel)',
+      render: (row) => (
+        <span>
+          {row.group?.title ?? '—'}
+          {row.group?.subject ? (
+            <span className="text-xs text-muted"> · {row.group.subject.name}</span>
+          ) : null}
+        </span>
+      ),
     },
     {
       key: 'points',
@@ -242,7 +263,7 @@ export default function QuestionsPage() {
         }
       />
 
-      <div className="grid gap-4 md:grid-cols-3">
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
         <Input
           label="Cari pertanyaan"
           placeholder="Kata kunci pertanyaan"
@@ -252,17 +273,33 @@ export default function QuestionsPage() {
           trailing={<Icon name="search" size={18} />}
         />
         <Select
-          label="Kategori / Mapel"
+          label="Mapel"
+          value={subjectId}
+          onChange={(event) => {
+            setSubjectId(event.target.value);
+            setGroupId('');
+            setPage(1);
+          }}
+        >
+          <option value="">Semua mapel</option>
+          {subjects.map((subject) => (
+            <option key={subject.id} value={subject.id}>
+              {subject.name}
+            </option>
+          ))}
+        </Select>
+        <Select
+          label="Kelompok soal"
           value={groupId}
           onChange={(event) => {
             setGroupId(event.target.value);
             setPage(1);
           }}
         >
-          <option value="">Semua kategori</option>
-          {groups.map((group) => (
+          <option value="">Semua kelompok</option>
+          {visibleGroups.map((group) => (
             <option key={group.id} value={group.id}>
-              {group.title}
+              {group.subject ? `${group.subject.name} / ${group.title}` : `Tanpa Mapel / ${group.title}`}
             </option>
           ))}
         </Select>

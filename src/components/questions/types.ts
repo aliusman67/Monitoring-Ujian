@@ -19,12 +19,17 @@ export interface QuestionGroup {
   createdAt?: string;
 }
 
+export interface SubjectRef {
+  id: number;
+  name: string;
+}
+
 export interface QuestionListItem {
   id: number;
   content: string;
   type: QuestionType;
   points: number;
-  group: { id: number; title: string };
+  group: { id: number; title: string; subject?: SubjectRef | null };
   optionCount?: number;
   createdAt?: string;
 }
@@ -58,6 +63,35 @@ export interface QuestionSaveBody {
   explanation?: string;
   imageUrl?: string;
   options?: Array<{ optionLabel: string; optionText: string; isCorrect: boolean }>;
+}
+
+/** Satu baris pratinjau impor (POST /api/questions/import/preview). */
+export interface ImportPreviewRow {
+  rowNumber: number;
+  title: string;
+  valid: boolean;
+  message: string;
+  points: number;
+  type: QuestionType | null;
+}
+
+export interface ImportPreview {
+  fileName: string;
+  totalRows: number;
+  validCount: number;
+  invalidCount: number;
+  firstInvalidRow: number | null;
+  truncated: boolean;
+  rows: ImportPreviewRow[];
+}
+
+/** Hasil impor sungguhan (POST /api/questions/import). */
+export interface ImportOutcome {
+  jobId: number;
+  totalRows: number;
+  successRows: number;
+  failedRows: number;
+  errors: Array<{ row: number; message: string; data?: Record<string, string> }>;
 }
 
 export const MAX_OPTIONS = 5; // A–E

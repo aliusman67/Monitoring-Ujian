@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { dateTimeSchema, idSchema, paginationSchema } from './common';
+import { agamaSchema, dateTimeSchema, idSchema, paginationSchema } from './common';
 
 /** Target quiz: tepat satu dari classId / studentId per baris. */
 export const quizTargetSchema = z
@@ -26,6 +26,8 @@ const quizBaseFields = {
   randomizeAnswers: z.boolean().default(false),
   passingScore: z.coerce.number().int().min(0).max(100).default(70),
   showResultToStudent: z.boolean().default(true),
+  // NULL = semua agama; bila diisi, peserta difilter saat publish.
+  agama: agamaSchema.optional().nullable(),
 };
 
 export const createQuizSchema = z
@@ -48,6 +50,25 @@ export const listQuizzesSchema = paginationSchema.extend({
 
 export const kickParticipantSchema = z.object({
   reason: z.string().trim().min(3, 'Alasan minimal 3 karakter').max(255),
+});
+
+/** `1,2,3` → [1,2,3]; kosong/tidak ada → []. */
+const idCsvSchema = z
+  .string()
+  .optional()
+  .transform((value) =>
+    (value ?? '')
+      .split(',')
+      .map((part) => part.trim())
+      .filter((part) => part !== '')
+      .map((part) => idSchema.parse(part)),
+  );
+
+/** Query estimasi jumlah peserta wizard (sebelum publish). */
+export const participantCountQuerySchema = z.object({
+  classIds: idCsvSchema,
+  studentIds: idCsvSchema,
+  agama: agamaSchema.optional(),
 });
 
 export type CreateQuizInput = z.infer<typeof createQuizSchema>;

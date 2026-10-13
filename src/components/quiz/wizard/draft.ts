@@ -18,6 +18,8 @@ export interface WizardDraft {
   questions: Array<{ sourceQuestionId: number; points: number }>;
   classIds: number[];
   studentIds: number[];
+  /** '' = semua agama; selain itu nilai agama untuk pembatasan peserta. */
+  agama: string;
 }
 
 export const EMPTY_DRAFT: WizardDraft = {
@@ -33,6 +35,7 @@ export const EMPTY_DRAFT: WizardDraft = {
   questions: [],
   classIds: [],
   studentIds: [],
+  agama: '',
 };
 
 export function draftFromDetail(detail: QuizDetail): WizardDraft {
@@ -52,6 +55,7 @@ export function draftFromDetail(detail: QuizDetail): WizardDraft {
       .map((q) => ({ sourceQuestionId: q.sourceQuestionId, points: q.points })),
     classIds: (detail.targets ?? []).filter((t) => t.classId).map((t) => t.classId as number),
     studentIds: (detail.targets ?? []).filter((t) => t.studentId).map((t) => t.studentId as number),
+    agama: detail.agama ?? '',
   };
 }
 
@@ -66,6 +70,7 @@ export function draftToBody(draft: WizardDraft): QuizSaveBody {
     randomizeAnswers: draft.randomizeAnswers,
     passingScore: Number(draft.passingScore) || 0,
     showResultToStudent: draft.showResultToStudent,
+    agama: draft.agama || null,
     targets: [
       ...draft.classIds.map((classId) => ({ classId })),
       ...draft.studentIds.map((studentId) => ({ studentId })),

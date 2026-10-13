@@ -5,9 +5,11 @@
  * (GET /api/questions), atur poin per soal, dan urutkan.
  */
 
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { stripRichText } from '@/lib/richtext';
 import { Badge } from '@/components/ui/Badge';
+import { Button } from '@/components/ui/Button';
+import { Callout } from '@/components/ui/Callout';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input, Select } from '@/components/ui/Field';
 import { Icon } from '@/components/quiz/Icon';
@@ -31,11 +33,20 @@ export function StepQuestions({
 }) {
   const [bank, setBank] = useState<QuestionListItem[]>([]);
   const [groups, setGroups] = useState<QuestionGroup[]>([]);
+  const [subjects, setSubjects] = useState<Array<{ id: number; name: string }>>([]);
   const [search, setSearch] = useState('');
   const [searchText, setSearchText] = useState('');
+  const [subjectId, setSubjectId] = useState('');
   const [groupId, setGroupId] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
+
+  // Seluruh soal kelompok terpilih (untuk pilih-semua / kosongkan), dimuat
+  // berpaginasi karena `perPage` server maksimal 100 dan quiz maksimal 200 soal.
+  const [groupQuestions, setGroupQuestions] = useState<QuestionListItem[]>([]);
+  const [groupTotal, setGroupTotal] = useState<number | null>(null);
+  const [capWarning, setCapWarning] = useState<string | null>(null);
+  const groupAbort = useRef<AbortController | null>(null);
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(searchText.trim()), 400);
@@ -52,6 +63,7 @@ export function StepQuestions({
           perPage: 50,
           search: search || undefined,
           groupId: groupId || undefined,
+          subjectId: !groupId && subjectId ? subjectId : undefined,
         }),
         groups.length
           ? Promise.resolve({ data: groups })
@@ -65,7 +77,68 @@ export function StepQuestions({
     } finally {
       setLoading(false);
     }
-  }, [search, groupId, groups]);
+  }, [search, groupId, subjectId, groups]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .get<Array<{ id: number; name: string }>>('/api/subjects')
+      .then(({ data }) => {
+        if (!cancelled) setSubjects(Array.isArray(data) ? data : []);
+      })
+      .catch(() => {
+        if (!cancelled) setSubjects([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Muat seluruh soal kelompok terpilih (loop paginasi, cap 20 halaman).
+  useEffect(() => {
+    groupAbort.current?.abort();
+    setCapWarning(null);
+    if (!groupId) {
+      setGroupQuestions([]);
+      setGroupTotal(null);
+      return;
+    }
+    const controller = new AbortController();
+    groupAbort.current = controller;
+    let cancelled = false;
+    (async () => {
+      try {
+        const collected: QuestionListItem[] = [];
+        let total: number | null = null;
+        let page = 1;
+        let totalPages = 1;
+        while (page <= totalPages && page <= 20 && collected.length < 200) {
+          const result = await api.get<QuestionListItem[]>(
+            '/api/questions',
+            { groupId: Number(groupId), page, perPage: 100 },
+            controller.signal,
+          );
+          collected.push(...(Array.isArray(result.data) ? result.data : []));
+          total = result.meta?.total ?? total;
+          totalPages = result.meta?.totalPages ?? 1;
+          page += 1;
+        }
+        if (!cancelled) {
+          setGroupQuestions(collected);
+          setGroupTotal(total);
+        }
+      } catch {
+        if (!cancelled) {
+          setGroupQuestions([]);
+          setGroupTotal(null);
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [groupId]);
 
   useEffect(() => {
     void load();
@@ -132,6 +205,44 @@ export function StepQuestions({
 
   function remove(index: number) {
     patch({ questions: selected.filter((_, i) => i !== index) });
+  }
+
+  const visibleGroups = useMemo(() => {
+    if (!subjectId) return groups;
+    if (subjectId === 'none') return groups.filter((group) => !group.subjectId);
+    return groups.filter((group) => group.subjectId === Number(subjectId));
+  }, [groups, subjectId]);
+
+  const allGroupSelected =
+    groupQuestions.length > 0 && groupQuestions.every((q) => selectedIds.has(q.id));
+
+  /** Centang seluruh soal kelompok terpilih (cap 200 soal per quiz). */
+  function selectAllInGroup() {
+    const additions = groupQuestions.filter((q) => !selectedIds.has(q.id));
+    const room = Math.max(0, 200 - selected.length);
+    const taken = additions.slice(0, room);
+    if (taken.length < additions.length) {
+      setCapWarning(
+        `Maksimum 200 soal per quiz tercapai — ${additions.length - taken.length} soal kelompok ini tidak ditambahkan.`,
+      );
+    }
+    if (taken.length === 0) return;
+    setExtra((current) => {
+      const next = new Map(current);
+      for (const question of taken) next.set(question.id, question);
+      return next;
+    });
+    patch({
+      questions: [
+        ...selected,
+        ...taken.map((q) => ({ sourceQuestionId: q.id, points: q.points || 1 })),
+      ],
+    });
+  }
+
+  function clearGroupSelection() {
+    const ids = new Set(groupQuestions.map((q) => q.id));
+    patch({ questions: selected.filter((q) => !ids.has(q.sourceQuestionId)) });
   }
 
   const totalPoints = selected.reduce((sum, q) => sum + (q.points || 0), 0);
@@ -207,22 +318,55 @@ export function StepQuestions({
       </WizardPanel>
 
       <WizardPanel title="Bank soal">
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_240px]">
+        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_180px_220px]">
           <Input
             placeholder="Cari soal…"
             value={searchText}
             onChange={(event) => setSearchText(event.target.value)}
             trailing={<Icon name="search" size={18} />}
           />
+          <Select
+            value={subjectId}
+            onChange={(event) => {
+              setSubjectId(event.target.value);
+              setGroupId('');
+            }}
+          >
+            <option value="">Semua mapel</option>
+            {subjects.map((subject) => (
+              <option key={subject.id} value={subject.id}>
+                {subject.name}
+              </option>
+            ))}
+            <option value="none">Tanpa mapel</option>
+          </Select>
           <Select value={groupId} onChange={(event) => setGroupId(event.target.value)}>
-            <option value="">Semua kategori</option>
-            {groups.map((group) => (
+            <option value="">Semua kelompok</option>
+            {visibleGroups.map((group) => (
               <option key={group.id} value={group.id}>
-                {group.title}
+                {subjectId === '' && group.subject ? `${group.subject.name} / ${group.title}` : group.title}
               </option>
             ))}
           </Select>
         </div>
+        {groupId && groupTotal !== null ? (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-field bg-surface-soft px-3 py-2">
+            <span className="text-xs text-muted">
+              Kelompok: {groups.find((group) => group.id === Number(groupId))?.title ?? ''} ·{' '}
+              {groupTotal} soal
+            </span>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={allGroupSelected ? clearGroupSelection : selectAllInGroup}
+            >
+              <Icon name="clipboard-check" size={15} />
+              {allGroupSelected ? 'Kosongkan pilihan kelompok ini' : 'Pilih semua soal kelompok ini'}
+            </Button>
+          </div>
+        ) : null}
+        {capWarning ? <Callout tone="warning">{capWarning}</Callout> : null}
         {loadError ? (
           <EmptyState title="Bank soal gagal dimuat" description={loadError} />
         ) : loading ? (

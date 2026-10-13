@@ -15,6 +15,7 @@ export const GET = handle(async (request: Request) => {
 
   const where: Prisma.QuestionGroupWhereInput = {
     ...(query.status ? { status: query.status } : {}),
+    ...(query.subjectId ? { subjectId: query.subjectId } : {}),
     ...(query.search ? { title: { contains: query.search, mode: 'insensitive' } } : {}),
   };
 

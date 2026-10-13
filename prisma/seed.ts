@@ -152,6 +152,10 @@ async function main() {
   const firstNames = ['Andi', 'Bella', 'Citra', 'Dimas', 'Eka', 'Fajar', 'Gita', 'Hadi', 'Indah', 'Joko'];
   const lastNames = ['Pratama', 'Wijaya', 'Lestari', 'Nugroho', 'Safitri'];
 
+  // Rotasi agama untuk demo: fitur quiz ber-agama butuh profil siswa dengan
+  // agama beragam agar pemisahan peserta terlihat saat publish.
+  const AGAMA_SEED = ['Islam', 'Islam', 'Islam', 'Kristen', 'Katolik', 'Hindu'];
+
   const studentsByClass: Array<Array<{ userId: number; siswaId: number }>> = [[], [], []];
   let studentIndex = 0;
   for (let c = 0; c < classes.length; c += 1) {

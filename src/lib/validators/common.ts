@@ -47,3 +47,22 @@ export const dateTimeSchema = z.coerce.date({
 });
 
 export const exportFormatSchema = z.enum(['xlsx', 'csv']).default('xlsx');
+
+/**
+ * Agama resmi di Indonesia + aliran kepercayaan — nilai valid kolom
+ * `siswa.agama` dan `quizzes.agama` (pembatasan peserta ujian per agama).
+ * Disimpan sebagai VarChar tervalidasi Zod, bukan enum Prisma.
+ */
+export const agamaSchema = z.enum([
+  'Islam',
+  'Kristen',
+  'Katolik',
+  'Hindu',
+  'Buddha',
+  'Khonghucu',
+  'Kepercayaan',
+]);
+
+export const AGAMA_VALUES = agamaSchema.options;
+
+export type Agama = z.infer<typeof agamaSchema>;

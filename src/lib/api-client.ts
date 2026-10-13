@@ -127,8 +127,8 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: 'PATCH', body }),
   put: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: 'PUT', body }),
   delete: <T>(path: string, body?: unknown) => apiRequest<T>(path, { method: 'DELETE', body }),
-  upload: <T>(path: string, formData: FormData, query?: ApiOptions['query']) =>
-    apiRequest<T>(path, { method: 'POST', formData, query }),
+  upload: <T>(path: string, formData: FormData, query?: ApiOptions['query'], signal?: AbortSignal) =>
+    apiRequest<T>(path, { method: 'POST', formData, query, signal }),
 };
 
 /** Unduh blob (export xlsx/csv, template) dengan cookie + CSRF. */
