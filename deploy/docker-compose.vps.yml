@@ -1,0 +1,21 @@
+# =============================================================================
+# Override compose untuk deployment VPS PUBLIK (ada reverse proxy nginx + TLS).
+#
+# Alasan: docker-compose.prod.yml mem-publish api ke 0.0.0.0:3000 untuk skenario
+# LAN sekolah. Di VPS publik, port published Docker MENEMBUS ufw (Docker menulis
+# aturan iptables-nya sendiri), jadi satu-satunya cara mengunci port 3000 dari
+# internet adalah bind ke 127.0.0.1 dan biarkan nginx (TLS) yang menghadap publik.
+#
+# Dipakai bersama stack prod (JANGAN jalankan docker-compose.yml dev):
+#   docker compose --env-file .env.production \
+#     -f docker-compose.prod.yml -f deploy/docker-compose.vps.yml up -d --build
+#
+# `!override` (Compose >= v2.24.4) mengganti list ports secara penuh, bukan
+# append — tanpa tag ini kedua mapping (0.0.0.0 dan 127.0.0.1) ikut terpasang
+# dan container gagal start karena port 3000 dobel.
+# =============================================================================
+
+services:
+  api:
+    ports: !override
+      - "${APP_BIND_IP:-127.0.0.1}:${APP_PORT:-3000}:3000"

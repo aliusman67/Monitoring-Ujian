@@ -3,7 +3,7 @@
 ## Tech stack
 
 ### Web & API
-- **React 19** + **Next.js 15** (App Router) — frontend web dan backend API (Route Handlers) dalam satu aplikasi
+- **React 19** + **Next.js 16** (App Router, Turbopack default, `proxy.ts` menggantikan middleware) — frontend web dan backend API (Route Handlers) dalam satu aplikasi
 - **PostgreSQL 16** — basis data
 - **Prisma 6** — ORM (`prisma/schema.prisma`, migrasi di `prisma/migrations/`)
 - **Redis 7** — cache, rate limit, anti-replay, pub/sub SSE (opsional; fallback in-memory bila `REDIS_URL` kosong)
