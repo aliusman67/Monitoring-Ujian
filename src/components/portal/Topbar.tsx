@@ -11,6 +11,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import { ApiRequestError, api } from '@/lib/api-client';
+import { MobileNav } from '@/components/portal/MobileNav';
 import { cn } from '@/lib/cn';
 
 interface MeResponse {
@@ -41,7 +42,7 @@ function initials(name: string): string {
   return (first + second).toUpperCase() || '?';
 }
 
-export function Topbar() {
+export function Topbar({ role }: { role: string }) {
   const router = useRouter();
   const pathname = usePathname();
   const [me, setMe] = useState<MeResponse | null>(null);
@@ -119,7 +120,11 @@ export function Topbar() {
     // (termasuk kolom layout portal ber-overflow-clip) di semua role & ukuran
     // layar. Remahan panjang dipotong lewat truncate.
     <header className="flex h-[76px] w-full shrink-0 items-center justify-between border-b border-line bg-surface px-4 sm:px-8">
-      <p className="min-w-0 truncate text-[13px] leading-[1.45] whitespace-pre text-muted">{`${portalName}   /   ${crumb}`}</p>
+      <div className="flex min-w-0 items-center gap-2">
+        {/* Hamburger + drawer navigasi; hanya tampil di layar < lg. */}
+        <MobileNav role={role} />
+        <p className="min-w-0 truncate text-[13px] leading-[1.45] whitespace-pre text-muted">{`${portalName}   /   ${crumb}`}</p>
+      </div>
 
       <div className="relative flex items-center gap-3" ref={menuRef}>
         <button type="button" aria-label="Notifikasi" className="relative flex size-5 shrink-0 items-center justify-center">

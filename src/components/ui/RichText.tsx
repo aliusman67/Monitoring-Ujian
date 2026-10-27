@@ -51,7 +51,7 @@ function renderInline(nodes: Inline[], keyPrefix: string) {
 export function RichText({ text, className }: { text: string; className?: string }) {
   const blocks = parseRichText(text ?? '');
   return (
-    <div className={cn('whitespace-pre-wrap text-sm leading-relaxed text-ink', className)}>
+    <div className={cn('whitespace-pre-wrap break-words text-sm leading-relaxed text-ink', className)}>
       {blocks.map((block, index) =>
         block.t === 'ul' ? (
           <ul key={index} className="my-1 list-disc pl-6">

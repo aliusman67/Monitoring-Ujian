@@ -194,7 +194,7 @@ export default function ClassDetailPage() {
   const femaleCount = students.filter((s) => /female|^P$/i.test(s.gender ?? '')).length;
 
   return (
-    <div className="flex w-full flex-col gap-6 p-8">
+    <div className="flex w-full flex-col gap-6 p-4 sm:p-6 lg:p-8">
       <PageHeader
         title={klass?.name ?? 'Detail Kelas'}
         description={

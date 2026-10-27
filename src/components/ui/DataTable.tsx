@@ -71,7 +71,7 @@ export function Pagination({
 }) {
   if (meta.totalPages <= 1) return null;
   return (
-    <div className="flex items-center justify-between gap-3 text-[13px] text-muted">
+    <div className="flex flex-wrap items-center justify-between gap-3 text-[13px] text-muted">
       <span>
         Halaman {meta.page} dari {meta.totalPages} · {meta.total} data
       </span>

@@ -3,6 +3,11 @@
 /**
  * Navigasi utama portal — slicing Figma 5:404 (Dashboard Admin) dan
  * turunannya di semua layar PORTAL ADMIN WEB. Menu mengikuti role user.
+ *
+ * Dua penyajian berbagi isi yang sama (SidebarContent):
+ *   - Sidebar    : kolom tetap 260px, hanya tampil di layar >= lg.
+ *   - MobileNav  : drawer off-canvas dari kiri untuk layar kecil, dipanggil
+ *                  dari Topbar lewat tombol hamburger (MobileNav.tsx).
  */
 
 import Link from 'next/link';
@@ -37,12 +42,13 @@ const NAV_BY_ROLE: Record<string, { section: string; items: NavItem[] }> = {
   },
 };
 
-export function Sidebar({ role }: { role: string }) {
+/** Isi navigasi bersama: dipakai Sidebar desktop maupun drawer MobileNav. */
+export function SidebarContent({ role, className }: { role: string; className?: string }) {
   const pathname = usePathname();
   const nav = NAV_BY_ROLE[role] ?? NAV_BY_ROLE.admin;
 
   return (
-    <aside className="flex w-[260px] shrink-0 flex-col gap-8 self-stretch overflow-clip border-r border-line bg-surface p-6">
+    <div className={cn('flex w-full flex-col gap-8 p-6', className)}>
       <div className="flex items-center gap-2.5 overflow-clip">
         <BrandMark size={32} />
         <span className="text-[23px] leading-[1.45] font-semibold whitespace-nowrap text-brand">Quizkan</span>
@@ -89,6 +95,15 @@ export function Sidebar({ role }: { role: string }) {
       ) : null}
 
       <p className="text-xs leading-[1.45] whitespace-nowrap text-muted">© 2026 Quizkan</p>
+    </div>
+  );
+}
+
+/** Kolom navigasi tetap — hanya di layar >= lg; layar kecil pakai MobileNav. */
+export function Sidebar({ role }: { role: string }) {
+  return (
+    <aside className="hidden w-[260px] shrink-0 self-stretch overflow-clip border-r border-line bg-surface lg:flex lg:flex-col">
+      <SidebarContent role={role} />
     </aside>
   );
 }

@@ -238,7 +238,7 @@ export default function UsersPage() {
   ];
 
   return (
-    <div className="flex w-full flex-col gap-6 p-8">
+    <div className="flex w-full flex-col gap-6 p-4 sm:p-6 lg:p-8">
       <PageHeader
         title="Manajemen Pengguna"
         description="Kelola akun dan akses seluruh warga sekolah."
@@ -257,8 +257,9 @@ export default function UsersPage() {
         }
       />
 
-      {/* Tab filter role */}
-      <div className="flex items-start gap-2 overflow-clip">
+      {/* Tab filter role — overflow-x-auto (bukan clip) agar tab terakhir
+          tetap terjangkau dengan geser di layar sempit. */}
+      <div className="flex items-start gap-2 overflow-x-auto pb-0.5">
         {ROLE_TABS.map((tab) => (
           <button
             key={tab.value || 'all'}

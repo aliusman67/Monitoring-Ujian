@@ -338,7 +338,9 @@ export function QuizWizard({ mode, quizId }: QuizWizardProps) {
         </div>
       </div>
 
-      <div className="flex items-center justify-between gap-3">
+      {/* flex-wrap: tiga tombol (Batal + Simpan Draft + Selanjutnya) tidak
+          muat sebaris di 360px; di layar sempit tombol kanan turun baris. */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <Button variant="secondary" onClick={() => router.push('/quizzes')}>
           Batal
         </Button>

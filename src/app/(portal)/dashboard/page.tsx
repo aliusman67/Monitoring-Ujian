@@ -148,7 +148,7 @@ export default function DashboardPage() {
   const activeParticipants = ongoing.reduce((sum, quiz) => sum + (quiz.participantCount ?? 0), 0);
 
   return (
-    <div className="flex w-full flex-col gap-6 p-8">
+    <div className="flex w-full flex-col gap-6 p-4 sm:p-6 lg:p-8">
       <PageHeader title="Dashboard" description={today} />
 
       {loading ? <LoadingPanel /> : null}
@@ -156,9 +156,10 @@ export default function DashboardPage() {
 
       {!loading && !error && overview ? (
         <>
-          <section className="flex w-full flex-wrap items-center justify-between gap-6 overflow-clip rounded-card bg-brand p-7">
-            <div className="flex flex-col gap-2 overflow-clip">
-              <p className="text-[25px] leading-[1.2] font-semibold text-white">
+          <section className="flex w-full flex-wrap items-center justify-between gap-6 overflow-clip rounded-card bg-brand p-5 sm:p-7">
+            <div className="flex min-w-0 flex-col gap-2 overflow-clip">
+              {/* break-words: nama guru panjang tidak terpotong mid-word di 360px. */}
+              <p className="text-[25px] leading-[1.2] font-semibold break-words text-white">
                 {greeting(loadedAt)}, {me?.name ?? 'Rekan Guru'} 👋
               </p>
               <p className="text-sm leading-[1.45] text-primary-soft">

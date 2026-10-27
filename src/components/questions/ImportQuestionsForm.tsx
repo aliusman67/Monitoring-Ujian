@@ -261,7 +261,9 @@ export function ImportQuestionsForm({
             )}
           </div>
 
-          <div className="overflow-hidden rounded-field border border-line">
+          {/* overflow-x-auto (bukan hidden): tabel pratinjau validasi bisa
+              digeser di layar sempit alih-alih terpotong tanpa akses. */}
+          <div className="overflow-x-auto rounded-field border border-line">
             <table className="w-full text-left text-sm">
               <thead className="bg-surface-soft text-xs text-muted">
                 <tr>
