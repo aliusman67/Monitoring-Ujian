@@ -135,6 +135,30 @@ export function QuestionEditor({
   // --- toolbar rich text untuk isi soal (lihat src/lib/richtext.ts) -------
   const contentRef = useRef<HTMLTextAreaElement>(null);
   const [formulaOpen, setFormulaOpen] = useState(false);
+  // Posisi dropdown rumus: fixed + clamp viewport (pola sama dengan menu
+  // profil Topbar). Posisi `absolute left-0 w-56` lama bisa menjebol tepi
+  // kanan viewport di layar sempit dan memicu scroll horizontal halaman.
+  const formulaBtnRef = useRef<HTMLButtonElement>(null);
+  const [formulaPos, setFormulaPos] = useState<{ top: number; left: number } | null>(null);
+
+  useEffect(() => {
+    if (!formulaOpen) return undefined;
+    function place() {
+      const el = formulaBtnRef.current;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const width = Math.min(224, window.innerWidth - 16);
+      const left = Math.max(8, Math.min(rect.left, window.innerWidth - width - 8));
+      setFormulaPos({ top: rect.bottom + 4, left });
+    }
+    place();
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+    };
+  }, [formulaOpen]);
   const [previewOn, setPreviewOn] = useState(false);
 
   /** Bungkus seleksi (atau sisipkan placeholder) dengan pasangan marker. */
@@ -497,6 +521,7 @@ export function QuestionEditor({
             </button>
             <div className="relative">
               <button
+                ref={formulaBtnRef}
                 type="button"
                 title="Sisip lambang / rumus"
                 aria-expanded={formulaOpen}
@@ -505,8 +530,16 @@ export function QuestionEditor({
               >
                 Rumus
               </button>
-              {formulaOpen ? (
-                <div className="absolute top-full left-0 z-30 mt-1 w-56 rounded-card border border-line bg-surface p-2 shadow-panel">
+              {formulaOpen && formulaPos ? (
+                <div
+                  style={{
+                    position: 'fixed',
+                    top: formulaPos.top,
+                    left: formulaPos.left,
+                    width: 'min(224px, calc(100vw - 16px))',
+                  }}
+                  className="z-50 rounded-card border border-line bg-surface p-2 shadow-panel"
+                >
                   <div className="grid grid-cols-8 gap-1">
                     {FORMULA_SYMBOLS.map((symbol) => (
                       <button
@@ -609,7 +642,7 @@ export function QuestionEditor({
 
         {type === 'multiple_choice' ? (
           <section className="flex flex-col gap-3.5 rounded-card border border-line bg-surface p-6 shadow-panel">
-            <div className="flex items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="text-lg font-semibold text-brand">Pilihan jawaban</h2>
               <Button
                 size="sm"
@@ -628,10 +661,13 @@ export function QuestionEditor({
                   <span className="text-[13px] font-semibold text-ink">
                     Opsi {optionLabel(index)}
                   </span>
-                  <div className="flex items-center gap-2">
+                  {/* flex-wrap + basis-full di <sm: input opsi mendapat satu
+                      baris penuh (nyaman mengetik di HP), tombol Benar/Hapus
+                      turun ke baris kedua; sm+ kembali sebaris seperti dulu. */}
+                  <div className="flex flex-wrap items-center gap-2">
                     <div
                       className={cn(
-                        'flex min-h-[46px] flex-1 items-center gap-2 rounded-field border bg-surface px-3 transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25',
+                        'flex min-h-[46px] min-w-0 grow basis-full items-center gap-2 rounded-field border bg-surface px-3 transition-colors focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/25 sm:basis-0',
                         errors.options ? 'border-danger' : 'border-line',
                       )}
                     >

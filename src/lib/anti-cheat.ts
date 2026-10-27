@@ -27,9 +27,27 @@ export interface AntiCheatHandle {
 
 const FLUSH_INTERVAL_MS = 2_000;
 
+/**
+ * Deteksi perangkat pointer kasar (HP/tablet) untuk perilaku anti-cheat
+ * mobile-aware. Di perangkat sentuh:
+ *   - Fullscreen API tidak ada (iOS Safari) atau ditolak tanpa user gesture
+ *     (Android Chrome) -> memaksakan = pelanggaran palsu saat mulai ujian.
+ *   - Event `blur` dipicu kejadian sehari-hari (notifikasi, panggilan masuk,
+ *     layar terkunci, permission dialog) -> bukan sinyal kecurangan.
+ * Desktop (pointer fine) tidak terpengaruh: semua penegakan tetap berjalan.
+ */
+export function isCoarsePointer(): boolean {
+  return typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches;
+}
+
 export function startAntiCheat(params: { participantId: number; enabled?: boolean }): AntiCheatHandle {
   const queue: AntiCheatEvent[] = [];
   let stopped = false;
+  const coarse = isCoarsePointer();
+  const fullscreenSupported = typeof document !== 'undefined' && Boolean(document.fullscreenEnabled);
+  // FULLSCREEN_EXIT hanya bermakna bila fullscreen PERNAH aktif; kegagalan
+  // MASUK fullscreen (API tidak ada / ditolak) bukan pelanggaran.
+  let enteredFullscreen = false;
 
   const push = (typeCode: string, metadata?: Record<string, string | number | boolean | null>) => {
     if (stopped) return;
@@ -62,7 +80,11 @@ export function startAntiCheat(params: { participantId: number; enabled?: boolea
   };
   const onBlur = () => push('WINDOW_BLUR');
   const onFullscreen = () => {
-    if (!document.fullscreenElement) push('FULLSCREEN_EXIT');
+    if (document.fullscreenElement) {
+      enteredFullscreen = true;
+    } else if (enteredFullscreen) {
+      push('FULLSCREEN_EXIT');
+    }
   };
   const onCopy = (event: Event) => {
     event.preventDefault();
@@ -91,8 +113,11 @@ export function startAntiCheat(params: { participantId: number; enabled?: boolea
 
   if (params.enabled !== false) {
     document.addEventListener('visibilitychange', onVisibility);
-    window.addEventListener('blur', onBlur);
-    document.addEventListener('fullscreenchange', onFullscreen);
+    // Di perangkat sentuh, WINDOW_BLUR hampir selalu positif palsu (notifikasi,
+    // lockscreen, app switcher peek). TAB_SWITCH via visibilitychange TETAP
+    // dicatat di semua perangkat: pindah app sungguh-sungguh terdeteksi.
+    if (!coarse) window.addEventListener('blur', onBlur);
+    if (!coarse && fullscreenSupported) document.addEventListener('fullscreenchange', onFullscreen);
     document.addEventListener('copy', onCopy);
     document.addEventListener('cut', onCopy);
     document.addEventListener('paste', onPaste);
@@ -117,10 +142,16 @@ export function startAntiCheat(params: { participantId: number; enabled?: boolea
     },
     flush,
     async requestFullscreen() {
+      // Mobile-aware: di perangkat sentuh atau browser tanpa dukungan
+      // fullscreen, lewati diam-diam — TIDAK ada pelanggaran dicatat.
+      if (coarse || !fullscreenSupported) return;
       try {
         await document.documentElement.requestFullscreen();
+        enteredFullscreen = true;
       } catch {
-        push('FULLSCREEN_EXIT', { reason: 'request_denied' });
+        // Gagal masuk fullscreen (mis. tanpa user gesture) bukan pelanggaran;
+        // FULLSCREEN_EXIT hanya dicatat lewat onFullscreen setelah fullscreen
+        // pernah aktif.
       }
     },
     async checkCamera() {

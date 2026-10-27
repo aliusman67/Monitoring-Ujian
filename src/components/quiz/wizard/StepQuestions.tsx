@@ -269,12 +269,14 @@ export function StepQuestions({
               return (
                 <li
                   key={q.sourceQuestionId}
-                  className="flex items-center gap-3 rounded-field border border-line bg-surface-soft px-3 py-2.5"
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-field border border-line bg-surface-soft px-3 py-2.5"
                 >
                   <span className="flex size-7 shrink-0 items-center justify-center rounded-full bg-primary-soft text-xs font-semibold text-primary-strong">
                     {index + 1}
                   </span>
-                  <div className="min-w-0 flex-1">
+                  {/* basis-56 di <sm memaksa Poin+aksi turun ke baris kedua
+                      alih-alih meremukkan input; sm+ kembali satu baris. */}
+                  <div className="min-w-0 grow basis-56 sm:basis-0">
                     <p className="truncate text-[13px] font-semibold text-ink">
                       {info ? stripRichText(info.content) : `Soal #${q.sourceQuestionId}`}
                     </p>
@@ -285,7 +287,7 @@ export function StepQuestions({
                       </p>
                     ) : null}
                   </div>
-                  <label className="flex shrink-0 items-center gap-1.5 text-xs text-muted">
+                  <label className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted sm:ml-0">
                     Poin
                     <input
                       type="number"

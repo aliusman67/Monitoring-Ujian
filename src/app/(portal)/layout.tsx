@@ -16,7 +16,7 @@ export default async function PortalLayout({ children }: { children: React.React
     <div className="flex min-h-screen items-stretch bg-canvas">
       <Sidebar role={session.user.role} />
       <div className="flex min-h-screen min-w-0 flex-1 flex-col overflow-clip">
-        <Topbar />
+        <Topbar role={session.user.role} />
         <main className="flex-1">{children}</main>
       </div>
     </div>

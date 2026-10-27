@@ -378,7 +378,8 @@ export default function QuizReportPage() {
                 {data.rows.length} peserta
               </span>
               {totalPages > 1 ? (
-                <span className="flex items-center gap-2">
+                /* flex-wrap: strip nomor halaman panjang tidak overflow di 360px */
+                <span className="flex flex-wrap items-center justify-end gap-2">
                   <button
                     type="button"
                     disabled={page <= 1}

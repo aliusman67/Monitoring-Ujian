@@ -33,8 +33,11 @@ export function FieldShell({ label, error, hint, htmlFor, children, className }:
   );
 }
 
+// text-base (16px) di bawah sm: iOS Safari men-zoom halaman otomatis saat
+// fokus ke input berukuran < 16px — sangat mengganggu di tengah ujian.
+// Desktop (sm:) tetap 13px sesuai desain Figma.
 const CONTROL_BASE =
-  'w-full rounded-field border bg-surface px-3 py-3 text-[13px] text-ink placeholder:text-muted/70 ' +
+  'w-full rounded-field border bg-surface px-3 py-3 text-base sm:text-[13px] text-ink placeholder:text-muted/70 ' +
   'focus:outline-none focus:ring-2 focus:ring-primary/25 focus:border-primary transition-colors min-h-[46px]';
 
 export interface InputProps extends InputHTMLAttributes<HTMLInputElement> {

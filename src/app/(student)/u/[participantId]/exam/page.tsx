@@ -15,7 +15,7 @@ import { Textarea } from '@/components/ui/Field';
 import { Modal } from '@/components/ui/Modal';
 import { ParticipantStatusBadge } from '@/components/ui/Badge';
 import { ApiRequestError, api } from '@/lib/api-client';
-import { startAntiCheat, type AntiCheatHandle } from '@/lib/anti-cheat';
+import { isCoarsePointer, startAntiCheat, type AntiCheatHandle } from '@/lib/anti-cheat';
 import { cn } from '@/lib/cn';
 
 interface ExamQuestion {
@@ -49,6 +49,8 @@ export default function ExamRunnerPage() {
   const [confirmSubmit, setConfirmSubmit] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [locked, setLocked] = useState<string | null>(null);
+  // Bottom-sheet navigator soal (khusus layar < lg).
+  const [navOpen, setNavOpen] = useState(false);
 
   const offsetRef = useRef(0);
   const dirtyRef = useRef<ExamQuestion[]>([]);
@@ -79,8 +81,14 @@ export default function ExamRunnerPage() {
     if (!payload) return undefined;
     const handle = startAntiCheat({ participantId });
     antiCheatRef.current = handle;
-    void handle.checkCamera();
-    void handle.requestFullscreen();
+    // Mobile-aware (kebijakan disetujui product owner): di perangkat sentuh
+    // jangan paksa fullscreen & kamera — iOS tidak punya Fullscreen API dan
+    // Android menolak tanpa user gesture; prompt kamera memicu blur. Semua-
+    // nya akan mencatat pelanggaran palsu. Desktop: perilaku lama tetap.
+    if (!isCoarsePointer()) {
+      void handle.checkCamera();
+      void handle.requestFullscreen();
+    }
 
     const clock = setInterval(() => setNow(Date.now() - offsetRef.current), 1_000);
     const heartbeat = setInterval(async () => {
@@ -188,6 +196,37 @@ export default function ExamRunnerPage() {
 
   const current = items[active];
 
+  // Grid nomor soal: dipakai bersama oleh kolom desktop (>= lg) dan
+  // bottom-sheet mobile. Klik nomor sekaligus menutup sheet.
+  const navigatorGrid = (
+    <div className="grid grid-cols-5 gap-2 lg:grid-cols-4">
+      {items.map((item, index) => {
+        const answered =
+          item.saved.selectedOptionId !== null || (item.saved.answerText ?? '').trim().length > 0;
+        return (
+          <button
+            key={item.quizQuestionId}
+            type="button"
+            onClick={() => {
+              setActive(index);
+              setNavOpen(false);
+            }}
+            className={cn(
+              'flex h-9 items-center justify-center rounded-field border text-[13px] font-semibold',
+              index === active
+                ? 'border-primary bg-primary text-white'
+                : answered
+                  ? 'border-primary/40 bg-primary-soft text-primary-strong'
+                  : 'border-line bg-surface text-muted',
+            )}
+          >
+            {item.position}
+          </button>
+        );
+      })}
+    </div>
+  );
+
   return (
     <div className="flex flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -208,36 +247,16 @@ export default function ExamRunnerPage() {
       {error ? <Card className="p-4 text-[13px] text-danger">{error}</Card> : null}
 
       <div className="grid gap-4 lg:grid-cols-[220px_1fr]">
-        <Card className="h-fit p-3">
+        {/* Desktop (>= lg): kolom navigator tetap. Di bawah lg navigator
+            pindah ke bottom-sheet yang dibuka dari bar sticky di bawah. */}
+        <Card className="hidden h-fit p-3 lg:block">
           <p className="px-1 pb-2 text-xs font-semibold text-muted">NAVIGATOR SOAL</p>
-          <div className="grid grid-cols-5 gap-2 lg:grid-cols-4">
-            {items.map((item, index) => {
-              const answered =
-                item.saved.selectedOptionId !== null || (item.saved.answerText ?? '').trim().length > 0;
-              return (
-                <button
-                  key={item.quizQuestionId}
-                  type="button"
-                  onClick={() => setActive(index)}
-                  className={cn(
-                    'flex h-9 items-center justify-center rounded-field border text-[13px] font-semibold',
-                    index === active
-                      ? 'border-primary bg-primary text-white'
-                      : answered
-                        ? 'border-primary/40 bg-primary-soft text-primary-strong'
-                        : 'border-line bg-surface text-muted',
-                  )}
-                >
-                  {item.position}
-                </button>
-              );
-            })}
-          </div>
+          {navigatorGrid}
         </Card>
 
         {current ? (
           <Card className="flex flex-col gap-4 p-6">
-            <div className="flex items-center justify-between">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-muted">
                 SOAL {current.position} · {current.type === 'essay' ? 'Esai' : 'Pilihan ganda'} ·{' '}
                 {current.points} poin
@@ -247,7 +266,7 @@ export default function ExamRunnerPage() {
             <RichText text={current.content} />
             {current.imageUrl ? (
               // eslint-disable-next-line @next/next/no-img-element
-              <img src={current.imageUrl} alt="Lampiran soal" className="max-h-64 rounded-field object-contain" />
+              <img src={current.imageUrl} alt="Lampiran soal" className="max-h-64 max-w-full rounded-field object-contain" />
             ) : null}
 
             {current.type === 'multiple_choice' ? (
@@ -303,6 +322,53 @@ export default function ExamRunnerPage() {
           <Card className="p-6 text-[13px] text-muted">Memuat soal…</Card>
         )}
       </div>
+
+      {/* Bar sticky bawah (khusus <lg): sisa waktu tetap terlihat saat
+          menggulir soal panjang + akses cepat navigator & kumpulkan. */}
+      <div className="sticky bottom-0 z-30 -mx-4 flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-surface/95 px-4 py-2.5 backdrop-blur lg:hidden">
+        <span
+          className={cn(
+            'text-[13px] font-semibold tabular-nums',
+            remainingMs < 5 * 60_000 ? 'text-danger' : 'text-ink',
+          )}
+        >
+          {payload ? remainingLabel : '--:--:--'}
+        </span>
+        <span className="text-xs text-muted">
+          Soal {current ? current.position : '–'}
+          {payload ? `/${items.length}` : ''}
+        </span>
+        <div className="ml-auto flex items-center gap-2">
+          <Button variant="secondary" size="sm" onClick={() => setNavOpen(true)} disabled={!payload}>
+            Navigator
+          </Button>
+          <Button size="sm" onClick={() => setConfirmSubmit(true)} disabled={!payload}>
+            Kumpulkan
+          </Button>
+        </div>
+      </div>
+
+      {/* Bottom-sheet navigator soal (khusus <lg) — pola overlay mengikuti
+          ParticipantDrawer; pilih nomor sekaligus menutup sheet. */}
+      {navOpen ? (
+        <>
+          <button
+            type="button"
+            aria-label="Tutup navigator soal"
+            onClick={() => setNavOpen(false)}
+            className="fixed inset-0 z-40 bg-brand/30 lg:hidden"
+          />
+          <div
+            role="dialog"
+            aria-label="Navigator soal"
+            className="fixed inset-x-0 bottom-0 z-50 max-h-[70vh] overflow-y-auto rounded-t-card border-t border-line bg-surface p-4 shadow-card lg:hidden"
+          >
+            <div className="mx-auto mb-3 h-1 w-10 rounded-full bg-line-strong" aria-hidden="true" />
+            <p className="px-1 pb-2 text-xs font-semibold text-muted">NAVIGATOR SOAL</p>
+            {navigatorGrid}
+          </div>
+        </>
+      ) : null}
 
       <Modal
         open={confirmSubmit}

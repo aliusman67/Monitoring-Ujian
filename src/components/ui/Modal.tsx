@@ -43,7 +43,9 @@ export function Modal({ open, onClose, title, description, children, footer, siz
         </div>
         {children ? <div className="max-h-[65vh] overflow-y-auto px-6 py-5">{children}</div> : null}
         {footer ? (
-          <div className="flex items-center justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>
+          /* flex-wrap: footer dua tombol berlabel panjang (mis. "Kembali
+             mengerjakan" + "Ya, kumpulkan") tetap muat di layar 360px. */
+          <div className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-6 py-4">{footer}</div>
         ) : null}
       </div>
     </div>
