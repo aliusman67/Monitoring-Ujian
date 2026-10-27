@@ -247,8 +247,18 @@ if ss -tlnH | grep -qE ':(80|443)\s'; then
   fi
 fi
 
-cp "$NGINX_CONF" "/etc/nginx/sites-available/${DOMAIN}.conf"
-ln -sf "/etc/nginx/sites-available/${DOMAIN}.conf" "/etc/nginx/sites-enabled/${DOMAIN}.conf"
+SITE_CONF="/etc/nginx/sites-available/${DOMAIN}.conf"
+# PENTING: certbot MENGEDIT file site conf ini saat penerbitan (menambah blok
+# listen 443 ssl + redirect http->https). Menimpanya tanpa syarat dari repo
+# pada re-run akan menghilangkan HTTPS. Timpa hanya bila file belum ada atau
+# belum mengandung konfigurasi SSL.
+if [ -f "$SITE_CONF" ] && grep -q "ssl_certificate" "$SITE_CONF"; then
+  ok "site conf sudah dikelola certbot (blok SSL utuh) — TIDAK ditimpa"
+else
+  cp "$NGINX_CONF" "$SITE_CONF"
+  ok "site conf dipasang dari repo ($NGINX_CONF)"
+fi
+ln -sf "$SITE_CONF" "/etc/nginx/sites-enabled/${DOMAIN}.conf"
 rm -f /etc/nginx/sites-enabled/default
 nginx -t || die "konfigurasi nginx invalid — perbaiki $NGINX_CONF"
 systemctl enable --now nginx >/dev/null 2>&1 || true
@@ -256,7 +266,15 @@ systemctl restart nginx
 ok "nginx aktif, site ${DOMAIN} terpasang"
 
 if [ -d "/etc/letsencrypt/live/${DOMAIN}" ]; then
-  ok "sertifikat sudah ada — lewati penerbitan (renewal otomatis via timer certbot)"
+  # Sertifikat sudah ada — pastikan JUGA terpasang di nginx: bila conf baru
+  # saja ditimpa dari repo (tanpa blok ssl), pasang ulang non-interaktif.
+  if ! grep -q "ssl_certificate" "$SITE_CONF"; then
+    certbot install --cert-name "$DOMAIN" --nginx --redirect \
+      || die "certbot install gagal untuk sertifikat yang sudah ada"
+    ok "blok SSL dipasang ulang ke nginx (certbot install)"
+  else
+    ok "sertifikat sudah ada & terpasang — renewal otomatis via timer certbot"
+  fi
 else
   [ -n "$CERT_EMAIL" ] || die "Sertifikat belum ada: jalankan dengan --email email@kamu.com"
   certbot --nginx -d "$DOMAIN" --redirect -m "$CERT_EMAIL" --agree-tos --no-eff-email \
