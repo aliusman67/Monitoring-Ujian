@@ -262,7 +262,7 @@ export default function QuizReportPage() {
             <div className="rounded-card border border-line bg-surface p-6 shadow-panel">
               <p className="text-lg font-semibold text-brand">Informasi quiz</p>
               <div className="mt-4 grid gap-x-8 gap-y-5 sm:grid-cols-2">
-                <InfoItem label="Kelompok soal" value={quiz.packetName ?? '—'} />
+                <InfoItem label="Judul ujian" value={quiz.packetName ?? '—'} />
                 <InfoItem label="Guru pembuat" value={quiz.teacherName ?? '—'} />
                 <InfoItem
                   label="Peserta"

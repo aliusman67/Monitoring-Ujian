@@ -14,9 +14,17 @@ export interface ImportQuestionsModalProps {
   onClose: () => void;
   groups: QuestionGroup[];
   onImported?: () => void;
+  /** Judul ujian tujuan yang sudah terpilih (halaman grup). */
+  initialGroupId?: number;
 }
 
-export function ImportQuestionsModal({ open, onClose, groups, onImported }: ImportQuestionsModalProps) {
+export function ImportQuestionsModal({
+  open,
+  onClose,
+  groups,
+  onImported,
+  initialGroupId,
+}: ImportQuestionsModalProps) {
   return (
     <Modal
       open={open}
@@ -25,7 +33,12 @@ export function ImportQuestionsModal({ open, onClose, groups, onImported }: Impo
       description="Unggah CSV/Excel sesuai format template pilihan ganda."
       size="lg"
     >
-      <ImportQuestionsForm groups={groups} onCancel={onClose} onImported={onImported} />
+      <ImportQuestionsForm
+        groups={groups}
+        onCancel={onClose}
+        onImported={onImported}
+        initialGroupId={initialGroupId}
+      />
     </Modal>
   );
 }

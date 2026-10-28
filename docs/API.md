@@ -21,7 +21,8 @@ Aturan bentuk yang berlaku di seluruh API sejak migrasi skema (DBML):
 - **Enum lowercase** di mana pun: role `admin|guru|siswa`, status quiz
   `draft|scheduled|ongoing|completed|cancelled`, status peserta
   `invited|joined|in_progress|submitted|timed_out|kicked|terminated|absent`,
-  tipe soal `multiple_choice|essay`. (Kode jenis pelanggaran tetap string
+  tipe soal `multiple_choice|essay` — `essay` hanya untuk data lama; **pembuatan
+  dan impor soal baru hanya `multiple_choice`** (`essay` ⇒ `422`). (Kode jenis pelanggaran tetap string
   UPPERCASE seperti `TAB_SWITCH` karena kini menjadi data tabel
   `violation_types`, bukan enum.)
 - Parameter id yang bukan angka positif ditolak dini dengan `404 NOT_FOUND`
@@ -222,15 +223,15 @@ kosong bila tidak ada; soal bank yang sudah dihapus tidak berkontribusi).
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
 | GET | `/api/subjects` | GURU/ADMIN | Daftar mata pelajaran `[{ id, name }]` (master dari seeder, read-only). |
-| GET / POST | `/api/question-groups` | GURU/ADMIN | Daftar & buat kelompok soal (`subjectId` opsional). |
+| GET / POST | `/api/question-groups` | GURU/ADMIN | Daftar & buat judul ujian / kelompok soal (`subjectId` opsional; respons memuat `questionCount`). |
 | GET / PATCH / DELETE | `/api/question-groups/{id}` | GURU/ADMIN (modify: pemilik/admin) | Detail, ubah `{ title?, description?, status?, subjectId? }`, hapus (409 bila masih berisi soal — arsipkan via `status: "archived"`). |
 | GET | `/api/questions` | GURU/ADMIN | Daftar + pencarian isi soal, filter `groupId`, `type`. |
-| POST | `/api/questions` | GURU/ADMIN | Buat soal beserta opsinya. |
+| POST | `/api/questions` | GURU/ADMIN | Buat soal beserta opsinya — **hanya tipe `multiple_choice`; `essay` ⇒ 422.** |
 | GET | `/api/questions/{id}` | GURU/ADMIN | Detail soal termasuk kunci jawaban. |
-| PUT | `/api/questions/{id}` | GURU/ADMIN | Ganti penuh soal + opsi. Quiz terpublish tidak terpengaruh (punya snapshot). |
+| PUT | `/api/questions/{id}` | GURU/ADMIN | Ganti penuh soal + opsi. Konversi MC → esai ditolak (422); esai lama tetap dapat diedit. Quiz terpublish tidak terpengaruh (punya snapshot). |
 | DELETE | `/api/questions/{id}` | GURU/ADMIN | Hapus dari bank. Snapshot quiz tetap utuh. |
 | POST | `/api/questions/import/preview` | GURU/ADMIN | Pratinjau dry-run import (tanpa write). |
-| POST | `/api/questions/import` | GURU/ADMIN | Import CSV/Excel. `groupId` kanonik di form-data; query hanya fallback. |
+| POST | `/api/questions/import` | GURU/ADMIN | Import CSV/Excel. `groupId` kanonik di form-data; query hanya fallback. Baris bertipe esai DITOLAK per baris. |
 | GET | `/api/questions/template` | GURU/ADMIN | Unduh template import. Query: `format`. |
 | POST | `/api/uploads/question-image` | GURU/ADMIN | Unggah gambar soal (multipart `file`). Balas `{ url }` untuk `imageUrl`. |
 | GET | `/api/uploads/questions/{file}` | PUBLIK | Sajikan gambar terunggah. Cache `immutable`; nama token acak. |
@@ -253,27 +254,31 @@ membatasi laju 20/IP/5 menit.
 // POST /api/questions
 {
   "questionGroupId": 1,
-  "type": "multiple_choice",              // atau "essay"
+  "type": "multiple_choice",              // pembuatan baru hanya pilihan ganda
   "content": "Hasil dari 15 + 27 adalah ...",
   "points": 1,
   "explanation": "15 + 27 = 42",
   "imageUrl": null,
-  "options": [                             // essay: tanpa options
+  "options": [                             // ≥2 opsi, tepat satu benar
     { "optionLabel": "A", "optionText": "32", "isCorrect": false },
     { "optionLabel": "B", "optionText": "42", "isCorrect": true }
   ]
 }
 ```
 
-Tipe soal hanya `multiple_choice` dan `essay`. Aturan: MC minimal 2 opsi, label
-unik, **tepat satu** `isCorrect: true`; essay tidak menerima opsi. Tidak ada
-lagi `difficulty`, `gradeLevel`, `tags`, `answerKey`, `MULTIPLE_ANSWER`,
-`TRUE_FALSE`, `SHORT_ANSWER`.
+**Pembuatan soal dibatasi `multiple_choice`**: `POST` dengan `type: "essay"`
+⇒ `422` ("Tipe esai dinonaktifkan…"); `PUT` tidak dapat mengubah soal menjadi
+esai (esai LAMA tetap dapat diedit dengan tipenya dipertahankan — enum `essay`
+masih ada untuk data tersebut, runner, dan grading). Aturan MC: minimal 2 opsi,
+label unik, **tepat satu** `isCorrect: true`. Tidak ada lagi `difficulty`,
+`gradeLevel`, `tags`, `answerKey`, `MULTIPLE_ANSWER`, `TRUE_FALSE`,
+`SHORT_ANSWER`.
 
 Import soal menerima kolom `tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan`;
 label tipe diterima dalam bentuk Indonesia/Inggris (`pg`, `pilgan`,
-`pilihan ganda`, `multiple choice` → `multiple_choice`; `esai`, `uraian`,
-`essay` → `essay`). Kolom bobot diterima sebagai `poin`/`bobot`/`points`/
+`pilihan ganda`, `multiple choice` → `multiple_choice`); label esai (`esai`,
+`uraian`, `essay`) dikenali tetapi **barisnya ditolak** ("Tipe esai
+dinonaktifkan; ubah baris ini menjadi pilihan ganda"). Kolom bobot diterima sebagai `poin`/`bobot`/`points`/
 `skor` (kosong → 1; rentang 0,25–1000; desimal koma Indonesia diterima).
 
 ## Quiz — pengelolaan
@@ -927,6 +932,8 @@ ajaran yang sama sebelum didaftarkan.
 PATCH `{ title?, description?, status? (active|archived), subjectId? (null = lepas) }`.
 `subjectId` yang tidak ada → `422 UNPROCESSABLE`. DELETE hanya untuk
 kelompok kosong — `409` bila masih berisi soal (arsipkan saja via `status`).
+Pada web guru kelompok ini berlabel **judul ujian**: `/questions` group-first
+dan wizard Pilih Soal menarik seluruh soal satu judul lewat satu klik.
 
 ### GET /api/questions — GURU/ADMIN
 Item list **tidak memuat opsi/kunci** (hanya `optionCount`):
@@ -946,12 +953,14 @@ Filter: `groupId`, `type` (`multiple_choice|essay`), `search` (isi soal).
                { "optionLabel": "B", "optionText": "42", "isCorrect": true } ] }
 ```
 Respons 201 = `{ id, type, content, points, explanation, options[] }`. Label
-diupper-case server; `points` 0,25-1000 (default 1).
+diupper-case server; `points` 0,25-1000 (default 1). `type: "essay"` ⇒ `422`
+(esai dinonaktifkan untuk soal baru).
 
 ### GET/PUT/DELETE /api/questions/{id}
 - GET — detail penuh: `group` (id/title/status), `options` dengan `isCorrect`,
   `explanation`, `imageUrl`, `createdAt/updatedAt`.
 - PUT — pemilik/admin; body sama dengan POST; opsi dibangun ulang (replace).
+  Konversi MC → esai ditolak `422`; esai lama boleh disimpan tetap sebagai esai.
   Quiz yang sudah publish TIDAK terpengaruh (snapshot mandiri).
 - DELETE — pemilik/admin; hapus permanen dari bank (`204`). Snapshot quiz tetap
   utuh; relasi `source_question_id` menjadi NULL.

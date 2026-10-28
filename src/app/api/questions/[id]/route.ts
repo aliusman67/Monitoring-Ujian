@@ -49,9 +49,13 @@ export const PUT = handle(async (request: Request, context: { params: Promise<{ 
 
   const existing = await prisma.question.findUnique({
     where: { id: questionId },
-    select: { id: true },
+    select: { id: true, type: true },
   });
   if (!existing) throw ApiError.notFound();
+  // Esai lama tetap dapat diedit, tetapi tidak ada konversi MC → esai.
+  if (body.type === 'essay' && existing.type !== 'essay') {
+    throw ApiError.unprocessable('Tipe esai dinonaktifkan; soal tidak dapat diubah menjadi esai.');
+  }
 
   const question = await prisma.$transaction(async (tx) => {
     await tx.questionOption.deleteMany({ where: { questionId } });

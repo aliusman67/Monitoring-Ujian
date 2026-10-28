@@ -252,7 +252,7 @@ export function buildExportDoc(report: QuizReport): ExportDoc {
     selectedActivity: null,
     ringkasan: [
       { bagian: 'Judul quiz', nilai: quiz.title },
-      { bagian: 'Kelompok soal', nilai: groupLabel },
+      { bagian: 'Judul ujian', nilai: groupLabel },
       { bagian: 'Guru pembuat', nilai: quiz.teacherName ?? '—' },
       { bagian: 'Kelas target', nilai: quiz.classNames.join(', ') || '—' },
       { bagian: 'Jadwal', nilai: scheduleLine },

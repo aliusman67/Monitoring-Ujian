@@ -112,12 +112,16 @@ export function validateQuestionRows(
 
     const typeRaw = (data.tipe ?? '').trim();
     if (!typeRaw) {
-      fail('Tipe soal wajib diisi (pilihan ganda atau essay)');
+      fail('Tipe soal wajib diisi (pilihan ganda)');
       continue;
     }
     const type = TYPE_ALIASES[typeRaw.toLowerCase()];
     if (!type) {
-      fail(`Tipe "${typeRaw}" tidak dikenal; gunakan pilihan ganda atau essay`);
+      fail(`Tipe "${typeRaw}" tidak dikenal; gunakan pilihan ganda`);
+      continue;
+    }
+    if (type === 'essay') {
+      fail('Tipe esai dinonaktifkan; ubah baris ini menjadi pilihan ganda');
       continue;
     }
 
