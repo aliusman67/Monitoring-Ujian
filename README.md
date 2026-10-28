@@ -40,6 +40,21 @@ docker-compose.yml    Stack DEVELOPMENT (hot reload)
 docker-compose.prod.yml  Stack PRODUKSI (standalone, non-root, healthcheck)
 ```
 
+## Portal Guru — Bank Soal per Judul Ujian
+
+Bank soal ditata **berbasis judul ujian** (entitas `QuestionGroup`): halaman
+`/questions` menampilkan daftar judul ujian sebagai tampilan utama, dan klik
+sebuah judul membuka daftar soal di dalamnya lengkap dengan aksi tambah soal,
+impor, ubah, arsipkan, dan hapus (ubah/hapus hanya untuk pembuatnya atau admin).
+Saat membuat ujian di langkah **Pilih Soal**, guru cukup **klik judul ujian
+untuk menarik seluruh soalnya sekaligus** (maks 200 soal/ujian) — urutan, poin
+per soal, dan pengurangan manual tetap bisa dilakukan, dan tab "Cari soal"
+memungkinkan menambah soal satuan.
+
+**Pembuatan soal dibatasi tipe Pilihan Ganda** — tipe esai dinonaktifkan untuk
+soal baru, konversi MC → esai, dan baris impor ber-esai (ditolak `422`/per
+baris). Esai lama tetap dapat diedit dan dipakai di ujian.
+
 ## Prasyarat
 
 - **Docker Desktop** (atau Colima / OrbStack) aktif — cara termudah, semua

@@ -217,7 +217,7 @@ Di Swagger UI gunakan tombol **Authorize** dengan access token (skema \`bearerAu
 
 ## Konvensi skema (pasca-migrasi DBML)
 - **ID integer** di path/body/query/response. Pengecualian: \`answerId\` grading = string (BigInt). Id non-angka pada path → \`404 NOT_FOUND\`.
-- **Enum lowercase**: role \`admin|guru|siswa\`; quiz \`draft|scheduled|ongoing|completed|cancelled\`; peserta \`invited|joined|in_progress|submitted|timed_out|kicked|terminated|absent\`; soal \`multiple_choice|essay\`. Kode jenis pelanggaran tetap string UPPERCASE (data tabel \`violation_types\`).
+- **Enum lowercase**: role \`admin|guru|siswa\`; quiz \`draft|scheduled|ongoing|completed|cancelled\`; peserta \`invited|joined|in_progress|submitted|timed_out|kicked|terminated|absent\`; soal \`multiple_choice|essay\` — tipe \`essay\` hanya untuk data lama, pembuatan/impor soal baru wajib \`multiple_choice\` (essay ⇒ 422). Kode jenis pelanggaran tetap string UPPERCASE (data tabel \`violation_types\`).
 - Tidak ada join code — peserta dimaterialisasi saat publish; tanpa durasi individual — deadline = \`scheduledEndAt\` quiz.
 
 ## Tanda tangan request (HMAC)
@@ -458,7 +458,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           options: {
             type: 'array',
             maxItems: 10,
-            description: 'multiple_choice: ≥2 opsi, label unik, tepat satu isCorrect; essay: tanpa opsi',
+            description: 'multiple_choice: ≥2 opsi, label unik, tepat satu isCorrect; essay: tanpa opsi — DITUTUP untuk pembuatan baru (POST essay ⇒ 422; PUT tidak bisa konversi MC → essay, esai lama tetap)',
             items: { $ref: '#/components/schemas/QuestionOptionInput' },
           },
         },
@@ -811,7 +811,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
         parameters: [...paginationParams, { name: 'groupId', in: 'query', schema: { type: 'integer' } }, { name: 'type', in: 'query', schema: { $ref: '#/components/schemas/QuestionType' } }],
         responses: { 200: paginated('Daftar', { $ref: '#/components/schemas/QuestionListItem' }, [xQuestionBrief()], { page: 1, perPage: 20, total: 5, totalPages: 1, activeCount: 4, draftCount: 1 }) },
       },
-      post: { tags: ['Questions'], summary: 'Buat soal + opsi (GURU/ADMIN). Aturan: multiple_choice ≥2 opsi, label unik, tepat satu benar; essay tanpa opsi', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' }, example: { questionGroupId: X.groupId, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah …', points: 1, options: [{ optionLabel: 'A', optionText: '32', isCorrect: false }, { optionLabel: 'B', optionText: '42', isCorrect: true }] } } } }, responses: { 201: created('Terkirim (detail termasuk kunci)', { type: 'object' }, {
+      post: { tags: ['Questions'], summary: 'Buat soal + opsi (GURU/ADMIN) — hanya multiple_choice: ≥2 opsi, label unik, tepat satu benar. Tipe essay DITUTUP untuk soal baru ⇒ 422', requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' }, example: { questionGroupId: X.groupId, type: 'multiple_choice', content: 'Hasil dari 15 + 27 adalah …', points: 1, options: [{ optionLabel: 'A', optionText: '32', isCorrect: false }, { optionLabel: 'B', optionText: '42', isCorrect: true }] } } } }, responses: { 201: created('Terkirim (detail termasuk kunci)', { type: 'object' }, {
           id: X.soalId,
           type: 'multiple_choice',
           content: 'Hasil dari 15 + 27 adalah ...',
@@ -839,11 +839,11 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
           { id: X.opsiB, optionLabel: 'B', optionText: '42', isCorrect: true },
         ],
       }), 404: error('NOT_FOUND') } },
-      put: { tags: ['Questions'], summary: 'Ganti penuh soal + opsi (GURU/ADMIN) — opsi di-replace; quiz terpublish tidak terpengaruh (snapshot)', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }, { id: X.soalId, content: 'Hasil dari 15 + 27 adalah ...', points: 2 }), 422: error('VALIDATION_ERROR') } },
+      put: { tags: ['Questions'], summary: 'Ganti penuh soal + opsi (GURU/ADMIN) — opsi di-replace; quiz terpublish tidak terpengaruh (snapshot). Konversi MC → essay ditolak 422; esai lama tetap dapat diedit', parameters: [idPath()], requestBody: { required: true, content: { 'application/json': { schema: { $ref: '#/components/schemas/CreateQuestionBody' } } } }, responses: { 200: okData('Tersimpan', { type: 'object' }, { id: X.soalId, content: 'Hasil dari 15 + 27 adalah ...', points: 2 }), 422: error('VALIDATION_ERROR') } },
       delete: { tags: ['Questions'], summary: 'Hapus dari bank soal (GURU/ADMIN) → 204 — snapshot quiz tetap utuh', parameters: [idPath()], responses: { 204: { description: 'Terhapus' } } },
     },
     '/api/questions/import': {
-      post: { tags: ['Questions'], summary: 'Import soal (GURU/ADMIN, multipart) — groupId kanonik di form-data (query = fallback); kolom: tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan; baris invalid dilewati, nol baris valid ⇒ 422', parameters: [{ name: 'groupId', in: 'query', required: false, schema: { type: 'integer' } }], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, groupId: { type: 'string' } } } } } }, responses: { 200: okData('Outcome import (redaksi berlaku)', { type: 'object', properties: { jobId: { type: 'integer' }, totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', items: { type: 'object' } } } }, {
+      post: { tags: ['Questions'], summary: 'Import soal (GURU/ADMIN, multipart) — groupId kanonik di form-data (query = fallback); kolom: tipe, soal, opsi_a..opsi_e, kunci, poin, pembahasan; hanya pilihan ganda (baris esai ditolak per baris); baris invalid dilewati, nol baris valid ⇒ 422', parameters: [{ name: 'groupId', in: 'query', required: false, schema: { type: 'integer' } }], requestBody: { required: true, content: { 'multipart/form-data': { schema: { type: 'object', required: ['file'], properties: { file: { type: 'string', format: 'binary' }, groupId: { type: 'string' } } } } } }, responses: { 200: okData('Outcome import (redaksi berlaku)', { type: 'object', properties: { jobId: { type: 'integer' }, totalRows: { type: 'integer' }, successRows: { type: 'integer' }, failedRows: { type: 'integer' }, errors: { type: 'array', items: { type: 'object' } } } }, {
           jobId: 8,
           totalRows: 20,
           successRows: 19,
