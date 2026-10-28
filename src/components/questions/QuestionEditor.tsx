@@ -84,7 +84,8 @@ export interface QuestionEditorProps {
   /** Daftar mapel untuk cascade mapel → kelompok soal. */
   subjects: Array<{ id: number; name: string }>;
   initialGroupId?: number;
-  onSaved: () => void;
+  /** Dipanggil setelah simpan; bawa id judul ujian (kelompok) soal tsb. */
+  onSaved: (groupId: number) => void;
   onCancel: () => void;
   /** Dipanggil setelah guru membuat mapel baru inline (sinkronisasi induk). */
   onSubjectCreated?: (subject: { id: number; name: string }) => void;
@@ -115,6 +116,8 @@ export function QuestionEditor({
   const [savingSubject, setSavingSubject] = useState(false);
   const [subjectError, setSubjectError] = useState<string | null>(null);
   const [type, setType] = useState<QuestionType>('multiple_choice');
+  /** Soal esai LAMA (mode edit) tetap dapat diedit; pembuatan esai baru ditutup. */
+  const [legacyEssay, setLegacyEssay] = useState(false);
   const [content, setContent] = useState('');
   const [points, setPoints] = useState(4);
   const [explanation, setExplanation] = useState('');
@@ -238,6 +241,7 @@ export function QuestionEditor({
         const { data } = await api.get<import('./types').QuestionDetail>(`/api/questions/${questionId}`);
         if (cancelled) return;
         setType(data.type);
+        setLegacyEssay(data.type === 'essay');
         setContent(data.content);
         setPoints(data.points ?? 1);
         setExplanation(data.explanation ?? '');
@@ -334,7 +338,7 @@ export function QuestionEditor({
   async function createGroup() {
     const title = newGroupTitle.trim();
     if (title.length < 3) {
-      setGroupError('Judul kelompok minimal 3 karakter.');
+      setGroupError('Judul ujian minimal 3 karakter.');
       return;
     }
     setSavingGroup(true);
@@ -350,7 +354,7 @@ export function QuestionEditor({
       setNewGroupTitle('');
     } catch (error) {
       setGroupError(
-        error instanceof ApiRequestError ? error.body.message : 'Gagal membuat kelompok soal.',
+        error instanceof ApiRequestError ? error.body.message : 'Gagal membuat judul ujian.',
       );
     } finally {
       setSavingGroup(false);
@@ -429,7 +433,7 @@ export function QuestionEditor({
 
   function validate(): boolean {
     const next: Record<string, string> = {};
-    if (!groupId) next.questionGroupId = 'Pilih kelompok soal.';
+    if (!groupId) next.questionGroupId = 'Pilih judul ujian.';
     if (!content.trim()) next.content = 'Isi pertanyaan soal.';
     if (!Number.isFinite(points) || points < 1) next.points = 'Bobot poin minimal 1.';
     if (type === 'multiple_choice') {
@@ -475,7 +479,7 @@ export function QuestionEditor({
       } else {
         await api.post('/api/questions', body);
       }
-      onSaved();
+      onSaved(groupId);
     } catch (error) {
       if (error instanceof ApiRequestError) {
         setFormError(error.body.message);
@@ -737,23 +741,39 @@ export function QuestionEditor({
           <h2 className="text-lg font-semibold text-brand">Pengaturan</h2>
           <div className="flex flex-col gap-1.5">
             <span className="text-[13px] font-semibold text-ink">Tipe Soal *</span>
-            <div className="grid grid-cols-2 gap-2">
-              {(['multiple_choice', 'essay'] as const).map((value) => (
-                <button
-                  key={value}
-                  type="button"
-                  onClick={() => setType(value)}
-                  className={cn(
-                    'h-11 rounded-field border text-sm font-semibold transition-colors',
-                    type === value
-                      ? 'border-primary bg-primary text-white'
-                      : 'border-line-strong bg-surface text-ink hover:bg-surface-soft',
-                  )}
-                >
-                  {value === 'multiple_choice' ? 'Pilihan Ganda' : 'Esai'}
-                </button>
-              ))}
-            </div>
+            {legacyEssay ? (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  {(['multiple_choice', 'essay'] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setType(value)}
+                      className={cn(
+                        'h-11 rounded-field border text-sm font-semibold transition-colors',
+                        type === value
+                          ? 'border-primary bg-primary text-white'
+                          : 'border-line-strong bg-surface text-ink hover:bg-surface-soft',
+                      )}
+                    >
+                      {value === 'multiple_choice' ? 'Pilihan Ganda' : 'Esai'}
+                    </button>
+                  ))}
+                </div>
+                <p className="text-xs text-muted">
+                  Soal esai lama tetap dapat diedit; tipe esai tidak lagi tersedia untuk soal baru.
+                </p>
+              </>
+            ) : (
+              <>
+                <div className="flex h-11 items-center justify-center rounded-field border border-primary bg-primary text-sm font-semibold text-white">
+                  Pilihan Ganda
+                </div>
+                <p className="text-xs text-muted">
+                  Bank soal dibatasi tipe pilihan ganda — tipe esai dinonaktifkan.
+                </p>
+              </>
+            )}
           </div>
           <div className="grid gap-4 sm:grid-cols-2">
             <Select
@@ -767,16 +787,16 @@ export function QuestionEditor({
                   {subject.name}
                 </option>
               ))}
-              <option value="none">Tanpa mapel (kelompok lama)</option>
+              <option value="none">Tanpa mapel (judul lama)</option>
             </Select>
             <Select
-              label="Kelompok soal *"
+              label="Judul ujian *"
               value={groupId || ''}
               onChange={(event) => setGroupId(Number(event.target.value))}
               error={errors.questionGroupId}
             >
               <option value="" disabled>
-                Pilih kelompok soal
+                Pilih judul ujian
               </option>
               {visibleGroups.map((group) => (
                 <option key={group.id} value={group.id}>
@@ -805,7 +825,7 @@ export function QuestionEditor({
                 }}
                 className="self-start text-xs font-semibold text-primary hover:underline"
               >
-                + Kelompok baru
+                + Judul ujian baru
               </button>
             </div>
             {newSubjectOpen ? (
@@ -822,7 +842,7 @@ export function QuestionEditor({
                   </Button>
                 </div>
                 <p className="text-xs text-muted">
-                  Mapel baru langsung terpilih — kelompok soal yang dibuat berikutnya otomatis
+                  Mapel baru langsung terpilih — judul ujian yang dibuat berikutnya otomatis
                   masuk ke mapel ini.
                 </p>
               </div>
@@ -833,7 +853,7 @@ export function QuestionEditor({
                 <Input
                   value={newGroupTitle}
                   onChange={(event) => setNewGroupTitle(event.target.value)}
-                  placeholder="Judul kelompok (mis. Fungsi Kuadrat)"
+                  placeholder="Judul ujian (mis. UTS Bab 1 — Fungsi Kuadrat)"
                   maxLength={LIMITS.groupTitle}
                 />
                 <Button type="button" variant="secondary" onClick={createGroup} loading={savingGroup}>

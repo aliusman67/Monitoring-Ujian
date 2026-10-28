@@ -88,7 +88,7 @@ export const DELETE = handle(async (request: Request, context: { params: Promise
 
   if (existing._count.questions > 0) {
     throw ApiError.conflict(
-      'Kelompok masih berisi soal; pindahkan atau hapus soalnya terlebih dahulu, atau arsipkan kelompok',
+      'Judul ujian masih berisi soal; pindahkan atau hapus soalnya terlebih dahulu, atau arsipkan judul ujian ini',
     );
   }
 

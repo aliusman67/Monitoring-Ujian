@@ -53,7 +53,7 @@ export default function EditQuestionPage() {
         title="Edit Soal"
         description={
           <Link href="/questions" className="hover:underline">
-            Manajemen Soal
+            Bank Soal
           </Link>
         }
       />
@@ -68,7 +68,9 @@ export default function EditQuestionPage() {
           questionId={questionId}
           groups={groups}
           subjects={subjects}
-          onSaved={() => router.push('/questions')}
+          onSaved={(groupId) =>
+            router.push(groupId ? `/questions/group/${groupId}` : '/questions')
+          }
           onCancel={() => router.push('/questions')}
         />
       )}

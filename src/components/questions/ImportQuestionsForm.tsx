@@ -26,6 +26,8 @@ export interface ImportQuestionsFormProps {
   onImported?: () => void;
   /** Tombol aksi sejajar (halaman) alih-alih kolom penuh (dialog). */
   compactActions?: boolean;
+  /** Judul ujian tujuan yang sudah terpilih (halaman grup); fallback grup pertama. */
+  initialGroupId?: number;
 }
 
 function formatPoints(points: number): string {
@@ -39,9 +41,10 @@ export function ImportQuestionsForm({
   onCancel,
   onImported,
   compactActions = false,
+  initialGroupId,
 }: ImportQuestionsFormProps) {
   const [file, setFile] = useState<File | null>(null);
-  const [groupId, setGroupId] = useState<number>(groups[0]?.id ?? 0);
+  const [groupId, setGroupId] = useState<number>(initialGroupId ?? groups[0]?.id ?? 0);
   const [dragOver, setDragOver] = useState(false);
   const [busy, setBusy] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -142,7 +145,7 @@ export function ImportQuestionsForm({
       return;
     }
     if (!groupId) {
-      setFileError('Pilih kelompok soal tujuan.');
+      setFileError('Pilih judul ujian tujuan.');
       return;
     }
     setBusy(true);
@@ -184,7 +187,7 @@ export function ImportQuestionsForm({
   return (
     <div className="flex flex-col gap-5">
       <Select
-        label="Kelompok soal"
+        label="Judul ujian"
         value={groupId || ''}
         onChange={(event) => changeGroupId(Number(event.target.value))}
         disabled={groups.length === 0}
@@ -297,7 +300,7 @@ export function ImportQuestionsForm({
             </Callout>
           ) : (
             <Callout tone="success" title="Berkas siap diimport">
-              Semua baris lolos validasi dan akan disimpan ke kelompok terpilih.
+              Semua baris lolos validasi dan akan disimpan ke judul ujian terpilih.
             </Callout>
           )}
         </>

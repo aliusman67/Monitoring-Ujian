@@ -1,8 +1,14 @@
 'use client';
 
 /**
- * Langkah 3 wizard — Pilih Soal (Figma 5:6903): pilih dari bank soal
- * (GET /api/questions), atur poin per soal, dan urutkan.
+ * Langkah 3 wizard — Pilih Soal (Figma 5:6903).
+ *
+ * Group-first: tab utama "Judul ujian" menampilkan daftar kelompok soal
+ * (GET /api/question-groups); klik sebuah judul menarik SEMUA soal di dalamnya
+ * ke quiz (cap 200), klik lagi saat semuanya terpilih mengeluarkannya, dan
+ * chevron membuka checklist per-soal untuk pilihan detail. Tab "Cari soal"
+ * memakai list bank datar untuk menambah soal satuan. Panel "Soal terpilih"
+ * (urutan, poin, hapus) tidak berubah.
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -19,6 +25,8 @@ import type { QuestionGroup, QuestionListItem } from '@/components/questions/typ
 import { WizardPanel } from './WizardPanel';
 import type { WizardDraft } from './draft';
 
+const MAX_QUIZ_QUESTIONS = 200;
+
 export function StepQuestions({
   draft,
   patch,
@@ -31,53 +39,65 @@ export function StepQuestions({
   /** Info soal terpilih dari detail quiz (mode edit) agar judul tampil walau tak ada di halaman bank. */
   initialSelectedInfo?: Array<{ id: number; content: string; type: string; points: number }>;
 }) {
-  const [bank, setBank] = useState<QuestionListItem[]>([]);
+  const [tab, setTab] = useState<'groups' | 'search'>('groups');
   const [groups, setGroups] = useState<QuestionGroup[]>([]);
+  const [groupsLoading, setGroupsLoading] = useState(true);
+  const [groupsError, setGroupsError] = useState<string | null>(null);
+
+  const [bank, setBank] = useState<QuestionListItem[]>([]);
   const [subjects, setSubjects] = useState<Array<{ id: number; name: string }>>([]);
   const [search, setSearch] = useState('');
   const [searchText, setSearchText] = useState('');
   const [subjectId, setSubjectId] = useState('');
-  const [groupId, setGroupId] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [bankLoading, setBankLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
 
-  // Seluruh soal kelompok terpilih (untuk pilih-semua / kosongkan), dimuat
-  // berpaginasi karena `perPage` server maksimal 100 dan quiz maksimal 200 soal.
-  const [groupQuestions, setGroupQuestions] = useState<QuestionListItem[]>([]);
-  const [groupTotal, setGroupTotal] = useState<number | null>(null);
   const [capWarning, setCapWarning] = useState<string | null>(null);
-  const groupAbort = useRef<AbortController | null>(null);
+
+  /** Cache soal per kelompok hasil loop paginasi (cap 200 soal/kelompok). */
+  const groupCache = useRef<Map<number, QuestionListItem[]>>(new Map());
+  const [cacheVersion, setCacheVersion] = useState(0);
+  const [busyGroups, setBusyGroups] = useState<Set<number>>(new Set());
+  const [expandedGroups, setExpandedGroups] = useState<Set<number>>(new Set());
+  const [groupRowErrors, setGroupRowErrors] = useState<Record<number, string>>({});
+  const fetchControllers = useRef<Set<AbortController>>(new Set());
 
   useEffect(() => {
     const timer = setTimeout(() => setSearch(searchText.trim()), 400);
     return () => clearTimeout(timer);
   }, [searchText]);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setLoadError(null);
-    try {
-      const [questions, questionGroups] = await Promise.all([
-        api.get<QuestionListItem[]>('/api/questions', {
-          page: 1,
-          perPage: 50,
-          search: search || undefined,
-          groupId: groupId || undefined,
-          subjectId: !groupId && subjectId ? subjectId : undefined,
-        }),
-        groups.length
-          ? Promise.resolve({ data: groups })
-          : api.get<QuestionGroup[]>('/api/question-groups', { page: 1, perPage: 100 }),
-      ]);
-      setBank(Array.isArray(questions.data) ? questions.data : []);
-      setGroups(Array.isArray(questionGroups.data) ? questionGroups.data : []);
-    } catch {
-      setBank([]);
-      setLoadError('Gagal memuat bank soal. Coba lagi.');
-    } finally {
-      setLoading(false);
-    }
-  }, [search, groupId, subjectId, groups]);
+  // Daftar judul ujian: loop paginasi (perPage maks 100, maks 5 halaman = 500).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      try {
+        const collected: QuestionGroup[] = [];
+        let page = 1;
+        let totalPages = 1;
+        while (page <= totalPages && page <= 5) {
+          const result = await api.get<QuestionGroup[]>('/api/question-groups', {
+            page,
+            perPage: 100,
+          });
+          collected.push(...(Array.isArray(result.data) ? result.data : []));
+          totalPages = result.meta?.totalPages ?? 1;
+          page += 1;
+        }
+        if (!cancelled) {
+          setGroups(collected);
+          setGroupsError(null);
+        }
+      } catch {
+        if (!cancelled) setGroupsError('Gagal memuat daftar judul ujian. Coba lagi.');
+      } finally {
+        if (!cancelled) setGroupsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -94,56 +114,37 @@ export function StepQuestions({
     };
   }, []);
 
-  // Muat seluruh soal kelompok terpilih (loop paginasi, cap 20 halaman).
+  // Abort semua fetch kelompok yang belum selesai saat unmount.
   useEffect(() => {
-    groupAbort.current?.abort();
-    setCapWarning(null);
-    if (!groupId) {
-      setGroupQuestions([]);
-      setGroupTotal(null);
-      return;
-    }
-    const controller = new AbortController();
-    groupAbort.current = controller;
-    let cancelled = false;
-    (async () => {
-      try {
-        const collected: QuestionListItem[] = [];
-        let total: number | null = null;
-        let page = 1;
-        let totalPages = 1;
-        while (page <= totalPages && page <= 20 && collected.length < 200) {
-          const result = await api.get<QuestionListItem[]>(
-            '/api/questions',
-            { groupId: Number(groupId), page, perPage: 100 },
-            controller.signal,
-          );
-          collected.push(...(Array.isArray(result.data) ? result.data : []));
-          total = result.meta?.total ?? total;
-          totalPages = result.meta?.totalPages ?? 1;
-          page += 1;
-        }
-        if (!cancelled) {
-          setGroupQuestions(collected);
-          setGroupTotal(total);
-        }
-      } catch {
-        if (!cancelled) {
-          setGroupQuestions([]);
-          setGroupTotal(null);
-        }
-      }
-    })();
+    const controllers = fetchControllers.current;
     return () => {
-      cancelled = true;
-      controller.abort();
+      for (const controller of controllers) controller.abort();
     };
-  }, [groupId]);
+  }, []);
+
+  // Bank soal untuk tab "Cari soal" (tanpa filter kelompok — sudah digantikan tab grup).
+  const load = useCallback(async () => {
+    setBankLoading(true);
+    setLoadError(null);
+    try {
+      const questions = await api.get<QuestionListItem[]>('/api/questions', {
+        page: 1,
+        perPage: 50,
+        search: search || undefined,
+        subjectId: subjectId && subjectId !== 'none' ? subjectId : undefined,
+      });
+      setBank(Array.isArray(questions.data) ? questions.data : []);
+    } catch {
+      setBank([]);
+      setLoadError('Gagal memuat bank soal. Coba lagi.');
+    } finally {
+      setBankLoading(false);
+    }
+  }, [search, subjectId]);
 
   useEffect(() => {
     void load();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [search, groupId]);
+  }, [load]);
 
   const bankById = useMemo(() => {
     const map = new Map<number, QuestionListItem>();
@@ -172,8 +173,174 @@ export function StepQuestions({
       return next;
     });
   }, [initialSelectedInfo]);
+
   const selected = draft.questions;
   const selectedIds = useMemo(() => new Set(selected.map((q) => q.sourceQuestionId)), [selected]);
+
+  /** Ref sinkron — klik "semua" async tidak boleh kehilangan update (stale closure). */
+  const selectedRef = useRef(selected);
+  useEffect(() => {
+    selectedRef.current = selected;
+  }, [selected]);
+
+  function patchQuestions(next: WizardDraft['questions']) {
+    selectedRef.current = next;
+    patch({ questions: next });
+  }
+
+  /** Ambil (atau pakai cache) seluruh soal satu kelompok; loop maks 2 hal × 100, cap 200. */
+  async function fetchGroupQuestions(id: number): Promise<QuestionListItem[]> {
+    const cached = groupCache.current.get(id);
+    if (cached) return cached;
+    const controller = new AbortController();
+    fetchControllers.current.add(controller);
+    try {
+      const collected: QuestionListItem[] = [];
+      let page = 1;
+      let totalPages = 1;
+      while (page <= totalPages && page <= 20 && collected.length < 200) {
+        const result = await api.get<QuestionListItem[]>(
+          '/api/questions',
+          { groupId: id, page, perPage: 100 },
+          controller.signal,
+        );
+        collected.push(...(Array.isArray(result.data) ? result.data : []));
+        totalPages = result.meta?.totalPages ?? 1;
+        page += 1;
+      }
+      groupCache.current.set(id, collected);
+      setCacheVersion((version) => version + 1);
+      return collected;
+    } finally {
+      fetchControllers.current.delete(controller);
+    }
+  }
+
+  function resolveInfo(questionId: number): QuestionListItem | undefined {
+    return (
+      bankById.get(questionId) ??
+      extra.get(questionId) ??
+      [...groupCache.current.values()].find((list) => list.some((q) => q.id === questionId))?.find(
+        (q) => q.id === questionId,
+      )
+    );
+  }
+
+  /** Berapa soal dari kelompok ini yang sudah terpilih (0 bila belum dimuat). */
+  function selectedCountFromGroup(groupId: number): number {
+    const cached = groupCache.current.get(groupId);
+    if (cached) return cached.filter((q) => selectedIds.has(q.id)).length;
+    // Soal dari extra (pernah disentuh) saja — kelompok belum di-fetch.
+    return selected.filter((q) => resolveInfo(q.sourceQuestionId)?.group?.id === groupId).length;
+  }
+
+  async function addAllFromGroup(group: QuestionGroup) {
+    if (busyGroups.has(group.id)) return;
+    setBusyGroups((current) => new Set(current).add(group.id));
+    setGroupRowErrors((current) => {
+      const next = { ...current };
+      delete next[group.id];
+      return next;
+    });
+    try {
+      const questions = await fetchGroupQuestions(group.id);
+      const current = selectedRef.current;
+      const ids = new Set(current.map((q) => q.sourceQuestionId));
+      const additions = questions.filter((q) => !ids.has(q.id));
+      const room = Math.max(0, MAX_QUIZ_QUESTIONS - current.length);
+      const taken = additions.slice(0, room);
+      setCapWarning(
+        taken.length < additions.length
+          ? `Maksimum ${MAX_QUIZ_QUESTIONS} soal per quiz tercapai — ${additions.length - taken.length} soal dari "${group.title}" tidak ditambahkan.`
+          : null,
+      );
+      if (taken.length === 0) return;
+      setExtra((map) => {
+        const next = new Map(map);
+        for (const question of taken) next.set(question.id, question);
+        return next;
+      });
+      patchQuestions([
+        ...current,
+        ...taken.map((q) => ({ sourceQuestionId: q.id, points: q.points || 1 })),
+      ]);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setGroupRowErrors((current) => ({
+        ...current,
+        [group.id]: 'Gagal memuat soal dari judul ujian ini. Coba lagi.',
+      }));
+    } finally {
+      setBusyGroups((current) => {
+        const next = new Set(current);
+        next.delete(group.id);
+        return next;
+      });
+    }
+  }
+
+  async function removeAllFromGroup(group: QuestionGroup) {
+    if (busyGroups.has(group.id)) return;
+    setBusyGroups((current) => new Set(current).add(group.id));
+    try {
+      const questions = await fetchGroupQuestions(group.id);
+      const ids = new Set(questions.map((q) => q.id));
+      patchQuestions(selectedRef.current.filter((q) => !ids.has(q.sourceQuestionId)));
+      setCapWarning(null);
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'AbortError') return;
+      setGroupRowErrors((current) => ({
+        ...current,
+        [group.id]: 'Gagal memuat soal dari judul ujian ini. Coba lagi.',
+      }));
+    } finally {
+      setBusyGroups((current) => {
+        const next = new Set(current);
+        next.delete(group.id);
+        return next;
+      });
+    }
+  }
+
+  function toggleGroupRow(group: QuestionGroup) {
+    const fetched = groupCache.current.get(group.id);
+    const chosen = selectedCountFromGroup(group.id);
+    const total = fetched ? fetched.length : (group.questionCount ?? 0);
+    if (fetched && total > 0 && chosen >= total) {
+      void removeAllFromGroup(group);
+    } else {
+      void addAllFromGroup(group);
+    }
+  }
+
+  async function toggleExpand(groupId: number) {
+    const opening = !expandedGroups.has(groupId);
+    setExpandedGroups((current) => {
+      const next = new Set(current);
+      if (opening) next.add(groupId);
+      else next.delete(groupId);
+      return next;
+    });
+    if (opening && !groupCache.current.has(groupId)) {
+      setBusyGroups((current) => new Set(current).add(groupId));
+      try {
+        await fetchGroupQuestions(groupId);
+      } catch (err) {
+        if (!(err instanceof DOMException && err.name === 'AbortError')) {
+          setGroupRowErrors((current) => ({
+            ...current,
+            [groupId]: 'Gagal memuat soal dari judul ujian ini. Coba lagi.',
+          }));
+        }
+      } finally {
+        setBusyGroups((current) => {
+          const next = new Set(current);
+          next.delete(groupId);
+          return next;
+        });
+      }
+    }
+  }
 
   function toggleQuestion(question: QuestionListItem) {
     setExtra((current) => {
@@ -181,17 +348,21 @@ export function StepQuestions({
       next.set(question.id, question);
       return next;
     });
-    if (selectedIds.has(question.id)) {
-      patch({ questions: selected.filter((q) => q.sourceQuestionId !== question.id) });
+    const current = selectedRef.current;
+    if (current.some((q) => q.sourceQuestionId === question.id)) {
+      patchQuestions(current.filter((q) => q.sourceQuestionId !== question.id));
     } else {
-      patch({ questions: [...selected, { sourceQuestionId: question.id, points: question.points || 1 }] });
+      patchQuestions([
+        ...current,
+        { sourceQuestionId: question.id, points: question.points || 1 },
+      ]);
     }
   }
 
   function setPoints(index: number, points: number) {
-    patch({
-      questions: selected.map((q, i) => (i === index ? { ...q, points: Math.max(0, points) } : q)),
-    });
+    patchQuestions(
+      selected.map((q, i) => (i === index ? { ...q, points: Math.max(0, points) } : q)),
+    );
   }
 
   function move(index: number, delta: number) {
@@ -200,52 +371,24 @@ export function StepQuestions({
     const next = selected.slice();
     const [item] = next.splice(index, 1);
     next.splice(target, 0, item);
-    patch({ questions: next });
+    patchQuestions(next);
   }
 
   function remove(index: number) {
-    patch({ questions: selected.filter((_, i) => i !== index) });
+    patchQuestions(selected.filter((_, i) => i !== index));
   }
 
+  /** Grup pada tab daftar difilter mapel terpilih; 'none' = tanpa mapel. */
   const visibleGroups = useMemo(() => {
     if (!subjectId) return groups;
     if (subjectId === 'none') return groups.filter((group) => !group.subjectId);
     return groups.filter((group) => group.subjectId === Number(subjectId));
   }, [groups, subjectId]);
 
-  const allGroupSelected =
-    groupQuestions.length > 0 && groupQuestions.every((q) => selectedIds.has(q.id));
-
-  /** Centang seluruh soal kelompok terpilih (cap 200 soal per quiz). */
-  function selectAllInGroup() {
-    const additions = groupQuestions.filter((q) => !selectedIds.has(q.id));
-    const room = Math.max(0, 200 - selected.length);
-    const taken = additions.slice(0, room);
-    if (taken.length < additions.length) {
-      setCapWarning(
-        `Maksimum 200 soal per quiz tercapai — ${additions.length - taken.length} soal kelompok ini tidak ditambahkan.`,
-      );
-    }
-    if (taken.length === 0) return;
-    setExtra((current) => {
-      const next = new Map(current);
-      for (const question of taken) next.set(question.id, question);
-      return next;
-    });
-    patch({
-      questions: [
-        ...selected,
-        ...taken.map((q) => ({ sourceQuestionId: q.id, points: q.points || 1 })),
-      ],
-    });
-  }
-
-  function clearGroupSelection() {
-    const ids = new Set(groupQuestions.map((q) => q.id));
-    patch({ questions: selected.filter((q) => !ids.has(q.sourceQuestionId)) });
-  }
-
   const totalPoints = selected.reduce((sum, q) => sum + (q.points || 0), 0);
+  const atCap = selected.length >= MAX_QUIZ_QUESTIONS;
+  // cacheVersion dibaca agar render ulang saat isi cache berubah.
+  void cacheVersion;
 
   return (
     <div className="flex flex-col gap-5">
@@ -260,7 +403,8 @@ export function StepQuestions({
         {errors.questions ? <p className="text-xs text-danger">{errors.questions}</p> : null}
         {selected.length === 0 ? (
           <p className="text-[13px] text-muted">
-            Belum ada soal dipilih. Centang soal dari bank di bawah, atur poin, dan urutkan.
+            Belum ada soal dipilih. Klik sebuah judul ujian di bawah untuk menarik seluruh
+            soalnya, atau cari soal satuan — lalu atur poin dan urutkan.
           </p>
         ) : (
           <ul className="flex flex-col gap-2">
@@ -320,102 +464,270 @@ export function StepQuestions({
       </WizardPanel>
 
       <WizardPanel title="Bank soal">
-        <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_180px_220px]">
-          <Input
-            placeholder="Cari soal…"
-            value={searchText}
-            onChange={(event) => setSearchText(event.target.value)}
-            trailing={<Icon name="search" size={18} />}
-          />
-          <Select
-            value={subjectId}
-            onChange={(event) => {
-              setSubjectId(event.target.value);
-              setGroupId('');
-            }}
-          >
-            <option value="">Semua mapel</option>
-            {subjects.map((subject) => (
-              <option key={subject.id} value={subject.id}>
-                {subject.name}
-              </option>
-            ))}
-            <option value="none">Tanpa mapel</option>
-          </Select>
-          <Select value={groupId} onChange={(event) => setGroupId(event.target.value)}>
-            <option value="">Semua kelompok</option>
-            {visibleGroups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {subjectId === '' && group.subject ? `${group.subject.name} / ${group.title}` : group.title}
-              </option>
-            ))}
-          </Select>
-        </div>
-        {groupId && groupTotal !== null ? (
-          <div className="flex flex-wrap items-center justify-between gap-2 rounded-field bg-surface-soft px-3 py-2">
-            <span className="text-xs text-muted">
-              Kelompok: {groups.find((group) => group.id === Number(groupId))?.title ?? ''} ·{' '}
-              {groupTotal} soal
-            </span>
-            <Button
+        <div className="flex flex-wrap gap-2" role="tablist" aria-label="Cara pilih soal">
+          {(
+            [
+              { key: 'groups', label: 'Judul ujian' },
+              { key: 'search', label: 'Cari soal' },
+            ] as const
+          ).map((item) => (
+            <button
+              key={item.key}
               type="button"
-              variant="secondary"
-              size="sm"
-              onClick={allGroupSelected ? clearGroupSelection : selectAllInGroup}
+              role="tab"
+              aria-selected={tab === item.key}
+              onClick={() => setTab(item.key)}
+              className={cn(
+                'rounded-field px-4 py-2 text-[13px] font-semibold transition-colors',
+                tab === item.key
+                  ? 'bg-primary-soft text-primary-strong'
+                  : 'border border-line bg-surface text-muted hover:bg-surface-soft',
+              )}
             >
-              <Icon name="clipboard-check" size={15} />
-              {allGroupSelected ? 'Kosongkan pilihan kelompok ini' : 'Pilih semua soal kelompok ini'}
-            </Button>
-          </div>
-        ) : null}
+              {item.label}
+            </button>
+          ))}
+        </div>
+
         {capWarning ? <Callout tone="warning">{capWarning}</Callout> : null}
-        {loadError ? (
-          <EmptyState title="Bank soal gagal dimuat" description={loadError} />
-        ) : loading ? (
-          <p className="py-6 text-center text-sm text-muted">Memuat bank soal…</p>
-        ) : bank.length === 0 ? (
-          <EmptyState
-            title="Belum ada soal"
-            description="Tambahkan soal di Manajemen Soal terlebih dahulu."
-          />
+
+        {tab === 'groups' ? (
+          groupsLoading ? (
+            <p className="py-6 text-center text-sm text-muted">Memuat judul ujian…</p>
+          ) : groupsError ? (
+            <EmptyState title="Judul ujian gagal dimuat" description={groupsError} />
+          ) : visibleGroups.length === 0 ? (
+            <EmptyState
+              title="Belum ada judul ujian"
+              description="Buat judul ujian beserta soalnya di Bank Soal terlebih dahulu."
+            />
+          ) : (
+            <>
+              <div className="max-w-[280px]">
+                <Select
+                  value={subjectId}
+                  onChange={(event) => setSubjectId(event.target.value)}
+                >
+                  <option value="">Semua mapel</option>
+                  {subjects.map((subject) => (
+                    <option key={subject.id} value={subject.id}>
+                      {subject.name}
+                    </option>
+                  ))}
+                  <option value="none">Tanpa mapel</option>
+                </Select>
+              </div>
+              <ul className="flex max-h-[460px] flex-col gap-2 overflow-y-auto pr-1">
+                {visibleGroups.map((group) => {
+                  const fetched = groupCache.current.get(group.id);
+                  const chosen = selectedCountFromGroup(group.id);
+                  const total = fetched ? fetched.length : (group.questionCount ?? 0);
+                  const fullySelected = total > 0 && chosen >= total;
+                  const busy = busyGroups.has(group.id);
+                  const expanded = expandedGroups.has(group.id);
+                  return (
+                    <li key={group.id} className="flex flex-col gap-2">
+                      <div
+                        className={cn(
+                          'flex items-stretch gap-1 rounded-field border transition-colors',
+                          fullySelected
+                            ? 'border-primary bg-primary-soft'
+                            : 'border-line bg-surface hover:bg-surface-soft',
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleGroupRow(group)}
+                          disabled={busy || (atCap && !fullySelected)}
+                          className="flex min-w-0 flex-1 items-start gap-3 px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          <span
+                            aria-hidden
+                            className={cn(
+                              'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[6px] border text-[11px] font-bold',
+                              fullySelected
+                                ? 'border-primary bg-primary text-white'
+                                : chosen > 0
+                                  ? 'border-primary bg-surface text-primary-strong'
+                                  : 'border-line-strong bg-surface',
+                            )}
+                          >
+                            {busy ? '…' : fullySelected ? '✓' : chosen > 0 ? chosen : ''}
+                          </span>
+                          <span className="min-w-0 flex-1">
+                            <span className="flex flex-wrap items-center gap-2">
+                              <span className="block text-[13px] font-semibold text-ink">
+                                {group.title}
+                              </span>
+                              {group.status === 'archived' ? (
+                                <Badge tone="neutral">Arsip</Badge>
+                              ) : null}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-muted">
+                              {group.subject ? `${group.subject.name} · ` : ''}
+                              {group.questionCount ?? 0} soal
+                              {chosen > 0 && !fullySelected ? ` · ${chosen} terpilih` : ''}
+                              {fullySelected ? ' · semua terpilih' : ''}
+                              {busy ? ' · memuat…' : ''}
+                            </span>
+                          </span>
+                          <span className="mt-0.5 shrink-0 text-xs text-muted">
+                            {busy
+                              ? ''
+                              : fullySelected
+                                ? 'Keluarkan semua'
+                                : chosen > 0
+                                  ? 'Lengkapi semua'
+                                  : 'Tambahkan semua'}
+                          </span>
+                        </button>
+                        <button
+                          type="button"
+                          aria-label={expanded ? 'Tutup daftar soal' : 'Lihat daftar soal'}
+                          title={expanded ? 'Tutup daftar soal' : 'Lihat daftar soal'}
+                          onClick={() => void toggleExpand(group.id)}
+                          className="flex w-10 shrink-0 items-center justify-center border-l border-line/60 text-muted hover:bg-surface-soft"
+                        >
+                          <span className={cn('text-xs transition-transform', expanded && 'rotate-180')}>
+                            ▾
+                          </span>
+                        </button>
+                      </div>
+                      {groupRowErrors[group.id] ? (
+                        <p className="pl-3 text-xs text-danger">{groupRowErrors[group.id]}</p>
+                      ) : null}
+                      {expanded ? (
+                        <div className="ml-4 flex flex-col gap-2 border-l border-line pl-4">
+                          {busy || !fetched ? (
+                            <p className="py-2 text-xs text-muted">Memuat soal…</p>
+                          ) : fetched.length === 0 ? (
+                            <p className="py-2 text-xs text-muted">Judul ujian ini belum berisi soal.</p>
+                          ) : (
+                            fetched.map((question) => {
+                              const checked = selectedIds.has(question.id);
+                              return (
+                                <button
+                                  key={question.id}
+                                  type="button"
+                                  onClick={() => toggleQuestion(question)}
+                                  className={cn(
+                                    'flex w-full items-start gap-3 rounded-field border px-3 py-2 text-left transition-colors',
+                                    checked
+                                      ? 'border-primary bg-primary-soft'
+                                      : 'border-line bg-surface hover:bg-surface-soft',
+                                  )}
+                                >
+                                  <span
+                                    aria-hidden
+                                    className={cn(
+                                      'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[6px] border text-[11px] font-bold',
+                                      checked ? 'border-primary bg-primary text-white' : 'border-line-strong bg-surface',
+                                    )}
+                                  >
+                                    {checked ? '✓' : ''}
+                                  </span>
+                                  <span className="min-w-0 flex-1">
+                                    <span className="block text-[13px] font-semibold text-ink">
+                                      {stripRichText(question.content)}
+                                    </span>
+                                    <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+                                      <Badge tone="neutral">
+                                        {question.type === 'essay' ? 'Esai' : 'PG'}
+                                      </Badge>
+                                      <span>{question.points} poin</span>
+                                    </span>
+                                  </span>
+                                </button>
+                              );
+                            })
+                          )}
+                          {fetched && (group.questionCount ?? 0) > fetched.length ? (
+                            <p className="text-xs text-muted">
+                              Hanya {fetched.length} soal pertama yang dapat dipilih dari
+                              judul ujian besar (maks quiz {MAX_QUIZ_QUESTIONS} soal).
+                            </p>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </li>
+                  );
+                })}
+              </ul>
+            </>
+          )
         ) : (
-          <ul className="flex max-h-[420px] flex-col gap-2 overflow-y-auto pr-1">
-            {bank.map((question) => {
-              const checked = selectedIds.has(question.id);
-              return (
-                <li key={question.id}>
-                  <button
-                    type="button"
-                    onClick={() => toggleQuestion(question)}
-                    className={cn(
-                      'flex w-full items-start gap-3 rounded-field border px-3 py-2.5 text-left transition-colors',
-                      checked
-                        ? 'border-primary bg-primary-soft'
-                        : 'border-line bg-surface hover:bg-surface-soft',
-                    )}
-                  >
-                    <span
-                      aria-hidden
-                      className={cn(
-                        'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[6px] border text-[11px] font-bold',
-                        checked ? 'border-primary bg-primary text-white' : 'border-line-strong bg-surface',
-                      )}
-                    >
-                      {checked ? '✓' : ''}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block text-[13px] font-semibold text-ink">{stripRichText(question.content)}</span>
-                      <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
-                        <span>{question.group?.title ?? '—'}</span>
-                        <Badge tone="neutral">{question.type === 'essay' ? 'Esai' : 'PG'}</Badge>
-                        <span>{question.points} poin</span>
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
+          <>
+            <div className="grid gap-4 md:grid-cols-[minmax(0,1fr)_220px]">
+              <Input
+                placeholder="Cari soal…"
+                value={searchText}
+                onChange={(event) => setSearchText(event.target.value)}
+                trailing={<Icon name="search" size={18} />}
+              />
+              <Select
+                value={subjectId}
+                onChange={(event) => setSubjectId(event.target.value)}
+              >
+                <option value="">Semua mapel</option>
+                {subjects.map((subject) => (
+                  <option key={subject.id} value={subject.id}>
+                    {subject.name}
+                  </option>
+                ))}
+                <option value="none">Tanpa mapel</option>
+              </Select>
+            </div>
+            {loadError ? (
+              <EmptyState title="Bank soal gagal dimuat" description={loadError} />
+            ) : bankLoading ? (
+              <p className="py-6 text-center text-sm text-muted">Memuat bank soal…</p>
+            ) : bank.length === 0 ? (
+              <EmptyState
+                title="Belum ada soal"
+                description="Tambahkan soal di Bank Soal terlebih dahulu."
+              />
+            ) : (
+              <ul className="flex max-h-[420px] flex-col gap-2 overflow-y-auto pr-1">
+                {bank.map((question) => {
+                  const checked = selectedIds.has(question.id);
+                  return (
+                    <li key={question.id}>
+                      <button
+                        type="button"
+                        onClick={() => toggleQuestion(question)}
+                        className={cn(
+                          'flex w-full items-start gap-3 rounded-field border px-3 py-2.5 text-left transition-colors',
+                          checked
+                            ? 'border-primary bg-primary-soft'
+                            : 'border-line bg-surface hover:bg-surface-soft',
+                        )}
+                      >
+                        <span
+                          aria-hidden
+                          className={cn(
+                            'mt-0.5 flex size-5 shrink-0 items-center justify-center rounded-[6px] border text-[11px] font-bold',
+                            checked ? 'border-primary bg-primary text-white' : 'border-line-strong bg-surface',
+                          )}
+                        >
+                          {checked ? '✓' : ''}
+                        </span>
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-[13px] font-semibold text-ink">
+                            {stripRichText(question.content)}
+                          </span>
+                          <span className="mt-0.5 flex items-center gap-2 text-xs text-muted">
+                            <span>{question.group?.title ?? '—'}</span>
+                            <Badge tone="neutral">{question.type === 'essay' ? 'Esai' : 'PG'}</Badge>
+                            <span>{question.points} poin</span>
+                          </span>
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </>
         )}
       </WizardPanel>
     </div>

@@ -1,5 +1,5 @@
 import { prisma } from '@/lib/prisma';
-import { buildPageMeta, created, handle, ok, parseBody, parseQuery } from '@/lib/http';
+import { ApiError, buildPageMeta, created, handle, ok, parseBody, parseQuery } from '@/lib/http';
 import { requireStaff } from '@/lib/auth';
 import { createQuestionSchema, listQuestionsSchema } from '@/lib/validators/question';
 import { writeAudit } from '@/lib/audit';
@@ -71,6 +71,10 @@ export const GET = handle(async (request: Request) => {
 export const POST = handle(async (request: Request) => {
   const auth = await requireStaff(request);
   const body = await parseBody(request, createQuestionSchema);
+  // Pembuatan soal esai dinonaktifkan — bank soal baru wajib pilihan ganda.
+  if (body.type === 'essay') {
+    throw ApiError.unprocessable('Tipe esai dinonaktifkan; buat soal dengan tipe pilihan ganda.');
+  }
 
   const question = await prisma.question.create({
     data: {
