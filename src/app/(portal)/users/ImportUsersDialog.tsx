@@ -6,8 +6,9 @@
  * berkas xlsx (POST /api/users/import?role=), lalu tampilkan hasil.
  *
  * Server mewajibkan field multipart `defaultPassword` (password awal semua
- * akun yang dibuat — min. 8 karakter, huruf + angka) dan menerima query
- * `upsert` untuk memperbarui akun dengan NIS/NIP yang sudah ada.
+ * akun yang dibuat — 8–16 karakter, huruf besar + kecil + angka + spesial)
+ * dan menerima query `upsert` untuk memperbarui akun dengan NIS/NIP yang
+ * sudah ada.
  */
 
 import { useEffect, useRef, useState } from 'react';
@@ -18,6 +19,7 @@ import { Modal } from '@/components/ui/Modal';
 import { ApiRequestError, apiDownload, api, saveBlob } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { LIMITS } from '@/lib/form-limits';
+import { validatePasswordPolicy } from '@/lib/validators/common';
 
 const ROLE_OPTIONS = [
   { value: 'siswa', label: 'Siswa' },
@@ -42,14 +44,6 @@ function formatSize(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
   if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
   return `${bytes} B`;
-}
-
-/** Cermin passwordSchema server: min 8 karakter, memuat huruf dan angka. */
-function validatePassword(password: string): string | null {
-  if (password.length < 8) return 'Password minimal 8 karakter';
-  if (!/[A-Za-z]/.test(password)) return 'Password harus memuat huruf';
-  if (!/[0-9]/.test(password)) return 'Password harus memuat angka';
-  return null;
 }
 
 export function ImportUsersDialog({
@@ -108,7 +102,7 @@ export function ImportUsersDialog({
       setError('Pilih berkas Excel terlebih dahulu.');
       return;
     }
-    const pwdIssue = validatePassword(defaultPassword);
+    const pwdIssue = validatePasswordPolicy(defaultPassword);
     if (pwdIssue) {
       setPasswordError(pwdIssue);
       setError('Perbaiki password awal sebelum mengimpor.');
@@ -232,7 +226,7 @@ export function ImportUsersDialog({
             setDefaultPassword(e.target.value);
             setPasswordError(null);
           }}
-          placeholder="Min. 8 karakter, kombinasi huruf & angka"
+          placeholder="8–16 karakter: besar, kecil, angka, spesial"
           maxLength={LIMITS.password}
           error={passwordError ?? undefined}
           hint="Setiap pengguna baru dari impor ini memakai password awal ini dan wajib menggantinya saat pertama login."

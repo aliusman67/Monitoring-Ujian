@@ -2,6 +2,7 @@
 
 import { useState, type FormEvent } from 'react';
 import { LIMITS } from '@/lib/form-limits';
+import { PASSWORD_HINT, validatePasswordPolicy } from '@/lib/validators/common';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Suspense } from 'react';
@@ -22,6 +23,11 @@ function ResetForm() {
   async function submit(event: FormEvent) {
     event.preventDefault();
     setError(null);
+    const pwdIssue = validatePasswordPolicy(password);
+    if (pwdIssue) {
+      setError(pwdIssue);
+      return;
+    }
     if (password !== confirm) {
       setError('Konfirmasi password tidak sama');
       return;
@@ -63,6 +69,7 @@ function ResetForm() {
             label="Password baru"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
+            hint={PASSWORD_HINT}
             maxLength={LIMITS.password}
             autoComplete="new-password"
             required

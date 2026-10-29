@@ -1,5 +1,15 @@
 import { z } from 'zod';
-import { agamaSchema, emailSchema, idSchema, passwordSchema, paginationSchema } from './common';
+import {
+  agamaSchema,
+  emailSchema,
+  idSchema,
+  NIP_MESSAGE,
+  NIP_PATTERN,
+  NIS_MESSAGE,
+  NIS_PATTERN,
+  passwordSchema,
+  paginationSchema,
+} from './common';
 import { RoleName } from '../roles';
 
 /** Re-export agar importer lama `validators/user` tetap berfungsi. */
@@ -18,17 +28,19 @@ const baseUserFields = {
 };
 
 /**
- * Form create berbeda per role:
- *   - siswa wajib NIS dan boleh langsung ditempatkan ke kelas
- *   - admin / guru wajib NIP
+ * Form create berbeda per role (identifier DIPISAHKAN, tidak bisa tertukar):
+ *   - siswa  : wajib NIS (angka 4–10 digit); mengirim nip → ditolak
+ *   - admin / guru : wajib NIP (angka 8–18 digit); mengirim nis → ditolak
  * Username default = nis/nip bila tidak diisi.
  */
 export const createUserSchema = z
   .object({
     ...baseUserFields,
     role: roleSchema,
-    nis: z.string().trim().min(3, 'NIS minimal 3 karakter').max(50).optional(),
-    nip: z.string().trim().min(3, 'NIP minimal 3 karakter').max(50).optional(),
+    /** NIS siswa: hanya angka, 4–10 digit (lihat NIS_PATTERN). */
+    nis: z.string().trim().regex(NIS_PATTERN, NIS_MESSAGE).optional(),
+    /** NIP/NIK staf: hanya angka, 8–18 digit (lihat NIP_PATTERN). */
+    nip: z.string().trim().regex(NIP_PATTERN, NIP_MESSAGE).optional(),
     classId: idSchema.optional(),
     agama: agamaSchema.optional().nullable(),
   })
@@ -38,6 +50,13 @@ export const createUserSchema = z
     }
     if (data.role !== RoleName.STUDENT && !data.nip) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nip'], message: 'NIP wajib untuk guru/admin' });
+    }
+    // Pemisahan identifier per role — field milik role lain tidak diterima.
+    if (data.role === RoleName.STUDENT && data.nip) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nip'], message: 'NIP hanya berlaku untuk guru/admin' });
+    }
+    if (data.role !== RoleName.STUDENT && data.nis) {
+      ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['nis'], message: 'NIS hanya berlaku untuk siswa' });
     }
     if (data.role !== RoleName.STUDENT && data.classId) {
       ctx.addIssue({ code: z.ZodIssueCode.custom, path: ['classId'], message: 'Kelas hanya berlaku untuk siswa' });
@@ -56,8 +75,8 @@ export const updateUserSchema = z
     phone: z.string().trim().max(30).nullable().optional(),
     gender: z.enum(['L', 'P']).nullable().optional(),
     avatarUrl: z.string().url().max(500).nullable().optional(),
-    nis: z.string().trim().min(3).max(50).optional(),
-    nip: z.string().trim().min(3).max(50).optional(),
+    nis: z.string().trim().regex(NIS_PATTERN, NIS_MESSAGE).optional(),
+    nip: z.string().trim().regex(NIP_PATTERN, NIP_MESSAGE).optional(),
     classId: idSchema.nullable().optional(),
     /** Hanya berlaku untuk akun siswa (diabaikan untuk role lain). */
     agama: agamaSchema.nullable().optional(),

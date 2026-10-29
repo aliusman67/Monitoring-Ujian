@@ -14,7 +14,15 @@ import { MaskIcon } from '@/components/portal/MaskIcon';
 import { ApiRequestError, api } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { LIMITS } from '@/lib/form-limits';
-import { AGAMA_VALUES } from '@/lib/validators/common';
+import {
+  AGAMA_VALUES,
+  NIP_MESSAGE,
+  NIP_PATTERN,
+  NIS_MESSAGE,
+  NIS_PATTERN,
+  PASSWORD_HINT,
+  validatePasswordPolicy,
+} from '@/lib/validators/common';
 
 export type UserRole = 'admin' | 'guru' | 'siswa';
 
@@ -119,6 +127,30 @@ export function UserFormDialog({
     event.preventDefault();
     setFormError(null);
     setFieldErrors({});
+
+    // Pengecekan klien dulu (NIS 4–10 digit, password policy) agar user tahu
+    // pelanggaran tanpa round-trip 422; server tetap sumber kebenaran
+    // (createUserSchema/updateUserSchema + passwordSchema).
+    const localErrors: Record<string, string> = {};
+    const nisValue = nis.trim();
+    if (role === 'siswa' && (editing ? nisValue : true) && !NIS_PATTERN.test(nisValue)) {
+      localErrors.nis = nisValue ? NIS_MESSAGE : 'NIS wajib untuk siswa';
+    }
+    const nipValue = nip.trim();
+    if (role !== 'siswa' && (editing ? nipValue : true) && !NIP_PATTERN.test(nipValue)) {
+      localErrors.nip = nipValue ? NIP_MESSAGE : 'NIP wajib untuk guru/admin';
+    }
+    if (password) {
+      const pwdIssue = validatePasswordPolicy(password);
+      if (pwdIssue) localErrors.password = pwdIssue;
+    } else if (!editing) {
+      localErrors.password = 'Password wajib diisi';
+    }
+    if (Object.keys(localErrors).length > 0) {
+      setFieldErrors(localErrors);
+      return;
+    }
+
     setSaving(true);
     try {
       if (editing) {
@@ -213,9 +245,12 @@ export function UserFormDialog({
                 <Input
                   label="NIS *"
                   value={nis}
-                  onChange={(e) => setNis(e.target.value)}
+                  onChange={(e) => setNis(e.target.value.replace(/\D/g, '').slice(0, LIMITS.nis))}
                   error={fieldErrors.nis}
+                  hint="Hanya angka, 4–10 digit."
                   placeholder="contoh: 20251001"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
                   maxLength={LIMITS.nis}
                   required
                 />
@@ -256,10 +291,12 @@ export function UserFormDialog({
           <Input
             label={role === 'guru' ? 'NIP atau NIK' : 'NIK atau NIP'}
             value={nip}
-            onChange={(e) => setNip(e.target.value)}
+            onChange={(e) => setNip(e.target.value.replace(/\D/g, '').slice(0, LIMITS.nip))}
             error={fieldErrors.nip}
-            hint="Username otomatis mengikuti NIP/NIK bila dibiarkan kosong."
+            hint="Hanya angka, 8–18 digit. Username otomatis mengikuti NIP/NIK bila dibiarkan kosong."
             placeholder={role === 'guru' ? 'contoh: 198705142010012003' : 'opsional'}
+            inputMode="numeric"
+            pattern="[0-9]*"
             maxLength={LIMITS.nip}
           />
         )}
@@ -269,7 +306,11 @@ export function UserFormDialog({
           value={password}
           onChange={(e) => setPassword(e.target.value)}
           error={fieldErrors.password}
-          hint={editing ? 'Kosongkan bila password tidak diubah.' : undefined}
+          hint={
+            editing
+              ? `Kosongkan bila password tidak diubah. ${PASSWORD_HINT}`
+              : PASSWORD_HINT
+          }
           maxLength={LIMITS.password}
           required={!editing}
           autoComplete="new-password"

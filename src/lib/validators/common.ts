@@ -23,16 +23,54 @@ export function skipTake(query: { page: number; perPage: number }) {
   return { skip: (query.page - 1) * query.perPage, take: query.perPage };
 }
 
+export const PASSWORD_MIN = 8;
+export const PASSWORD_MAX = 16;
+
 /**
- * Password minimal 8 karakter dengan huruf dan angka. Sengaja tidak memaksa
- * simbol agar tetap praktis bagi siswa, tapi cukup menahan tebakan trivial.
+ * Aturan komposisi password policy. Sumber kebenaran tunggal: dipakai
+ * `passwordSchema` (server, via Zod) dan `validatePasswordPolicy` (klien,
+ * fungsi murni) sehingga pesan error keduanya tidak pernah berbeda.
  */
-export const passwordSchema = z
-  .string()
-  .min(8, 'Password minimal 8 karakter')
-  .max(72, 'Password maksimal 72 karakter')
-  .regex(/[A-Za-z]/, 'Password harus memuat huruf')
-  .regex(/[0-9]/, 'Password harus memuat angka');
+const PASSWORD_RULES: ReadonlyArray<{ pattern: RegExp; message: string }> = [
+  { pattern: /[A-Z]/, message: 'Password harus memuat huruf besar' },
+  { pattern: /[a-z]/, message: 'Password harus memuat huruf kecil' },
+  { pattern: /[0-9]/, message: 'Password harus memuat angka' },
+  { pattern: /[^A-Za-z0-9]/, message: 'Password harus memuat karakter spesial (contoh: !@#$%)' },
+];
+
+/**
+ * Password policy: 8–16 karakter, wajib memuat huruf besar, huruf kecil,
+ * angka, dan karakter spesial. Berlaku untuk tambah user admin, reset
+ * password, ganti password, dan password awal impor massal.
+ */
+export const passwordSchema = PASSWORD_RULES.reduce<z.ZodString>(
+  (schema, rule) => schema.regex(rule.pattern, rule.message),
+  z
+    .string()
+    .min(PASSWORD_MIN, `Password minimal ${PASSWORD_MIN} karakter`)
+    .max(PASSWORD_MAX, `Password maksimal ${PASSWORD_MAX} karakter`),
+);
+
+/** Cermin klien yang pure dari passwordSchema — mengembalikan pesan pelanggaran pertama, atau null bila sesuai policy. */
+export function validatePasswordPolicy(password: string): string | null {
+  if (password.length < PASSWORD_MIN) return `Password minimal ${PASSWORD_MIN} karakter`;
+  if (password.length > PASSWORD_MAX) return `Password maksimal ${PASSWORD_MAX} karakter`;
+  for (const rule of PASSWORD_RULES) {
+    if (!rule.pattern.test(password)) return rule.message;
+  }
+  return null;
+}
+
+/** Teks hint satu baris untuk field password di form. */
+export const PASSWORD_HINT = `8–${PASSWORD_MAX} karakter: huruf besar, huruf kecil, angka, dan karakter spesial.`;
+
+/** Pola NIS: hanya angka, 4–10 digit. Dipakai server (Zod) dan form klien. */
+export const NIS_PATTERN = /^\d{4,10}$/;
+export const NIS_MESSAGE = 'NIS harus berupa 4–10 digit angka';
+
+/** Pola NIP/NIK staf: hanya angka, 8–18 digit (NIP 18 / NIK 16 masih muat). */
+export const NIP_PATTERN = /^\d{8,18}$/;
+export const NIP_MESSAGE = 'NIP/NIK harus berupa 8–18 digit angka';
 
 export const emailSchema = z
   .string()

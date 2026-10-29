@@ -6,7 +6,7 @@ import {
   importDefaultPasswordFieldSchema,
   importUsersQuerySchema,
 } from '@/lib/validators/user';
-import { AGAMA_VALUES } from '@/lib/validators/common';
+import { AGAMA_VALUES, NIP_MESSAGE, NIP_PATTERN, NIS_MESSAGE, NIS_PATTERN } from '@/lib/validators/common';
 import { roleId } from '@/lib/services/role-lookup';
 import { RoleName } from '@/lib/roles';
 import {
@@ -83,12 +83,13 @@ export const POST = handle(async (request: Request) => {
       errors.push({ row: rowNumber, message: 'Kolom nis/nip dan nama wajib diisi', data: redactRowData(row) });
       continue;
     }
-    if (key.length < 3) {
-      errors.push({
-        row: rowNumber,
-        message: `${isStudent ? 'NIS' : 'NIP'} minimal 3 karakter`,
-        data: redactRowData(row),
-      });
+    // Format harus sama dengan form Tambah Pengguna (createUserSchema).
+    if (isStudent && !NIS_PATTERN.test(key)) {
+      errors.push({ row: rowNumber, message: NIS_MESSAGE, data: redactRowData(row) });
+      continue;
+    }
+    if (!isStudent && !NIP_PATTERN.test(key)) {
+      errors.push({ row: rowNumber, message: NIP_MESSAGE, data: redactRowData(row) });
       continue;
     }
 
