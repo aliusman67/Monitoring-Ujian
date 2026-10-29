@@ -12,11 +12,19 @@ export const LIMITS = {
   // --- identitas akun -------------------------------------------------------
   name: 150, // users.name VarChar(150)
   username: 100, // users.username VarChar(100)
-  /** siswa.nis & guru.nip VarChar(50) — batas input NIP/NIS di semua form. */
-  nis: 50,
-  nip: 50,
+  /** NIS: hanya angka 4–10 digit (validators/user.ts NIS_PATTERN). */
+  nis: 10,
+  /** NIP/NIK: hanya angka 8–18 digit (validators/user.ts NIP_PATTERN). */
+  nip: 18,
   phone: 30,
-  password: 72, // batas bcrypt/zod policy
+  /** Password baru: 8–16 karakter sesuai passwordSchema (validators/common.ts). */
+  password: 16,
+  /**
+   * Password LAMA (field login & "password saat ini"): password yang dibuat
+   * sebelum policy 8–16 masih bisa sampai 72 karakter — input tidak boleh
+   * memotongnya atau user lama tidak bisa login.
+   */
+  passwordLegacy: 72,
   email: 255,
 
   // --- identifier login/forgot (username 100 / NIP 50) ----------------------

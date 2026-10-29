@@ -54,23 +54,35 @@ export function generateJoinCode(length = 6): string {
 
 /**
  * Password sementara buatan admin: 12 karakter tanpa karakter ambigu, dijamin
- * memuat huruf dan angka (memenuhi passwordSchema). Nilai plaintext-nya hanya
- * ada sesaat di memori pemanggil — yang disimpan tetap hash bcrypt, sehingga
- * tidak ada jalur untuk "membaca ulang" password siapa pun.
+ * memuat huruf besar, huruf kecil, angka, dan karakter spesial (memenuhi
+ * passwordSchema — penting karena flag mustChangePw memaksa user membuat
+ * password baru yang juga harus lolos policy yang sama). Nilai plaintext-nya
+ * hanya ada sesaat di memori pemanggil — yang disimpan tetap hash bcrypt,
+ * sehingga tidak ada jalur untuk "membaca ulang" password siapa pun.
  */
 const TEMP_PASSWORD_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789';
+const TEMP_PASSWORD_UPPER = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+const TEMP_PASSWORD_LOWER = 'abcdefghijkmnopqrstuvwxyz';
 const TEMP_PASSWORD_DIGITS = '23456789';
+/** Spesial yang tetap aman dibaca/diketik; hindari karakter shell ambigu. */
+const TEMP_PASSWORD_SPECIAL = '@#$%&*!?';
+/** Empat posisi cadangan yang menjamin setiap kelas karakter muncul sekali. */
+const TEMP_PASSWORD_GUARANTEED = 4;
 
 export function generateTemporaryPassword(length = 12): string {
-  const bytes = randomBytes(length);
+  const size = Math.max(length, TEMP_PASSWORD_GUARANTEED + 4); // selalu ≥ 8 agar lolos passwordSchema
+  const bytes = randomBytes(size);
   const chars: string[] = [];
-  for (let i = 0; i < length - 2; i += 1) {
+  for (let i = 0; i < size - TEMP_PASSWORD_GUARANTEED; i += 1) {
     chars.push(TEMP_PASSWORD_ALPHABET[bytes[i]! % TEMP_PASSWORD_ALPHABET.length]!);
   }
-  // Dua posisi terakhir menjamin adanya angka; pengocokan menyebarnya.
-  chars.push(TEMP_PASSWORD_DIGITS[bytes[length - 2]! % TEMP_PASSWORD_DIGITS.length]!);
-  chars.push(TEMP_PASSWORD_DIGITS[bytes[length - 1]! % TEMP_PASSWORD_DIGITS.length]!);
-  const shuffle = randomBytes(length);
+  // Empat posisi terakhir menjamin huruf besar, huruf kecil, angka, dan
+  // spesial; pengocokan menyebarnya ke seluruh password.
+  chars.push(TEMP_PASSWORD_UPPER[bytes[size - 4]! % TEMP_PASSWORD_UPPER.length]!);
+  chars.push(TEMP_PASSWORD_LOWER[bytes[size - 3]! % TEMP_PASSWORD_LOWER.length]!);
+  chars.push(TEMP_PASSWORD_DIGITS[bytes[size - 2]! % TEMP_PASSWORD_DIGITS.length]!);
+  chars.push(TEMP_PASSWORD_SPECIAL[bytes[size - 1]! % TEMP_PASSWORD_SPECIAL.length]!);
+  const shuffle = randomBytes(size);
   for (let i = chars.length - 1; i > 0; i -= 1) {
     const j = shuffle[i]! % (i + 1);
     const tmp = chars[i]!;

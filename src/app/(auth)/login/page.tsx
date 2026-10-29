@@ -13,6 +13,7 @@ import { Input, PasswordInput } from '@/components/ui/Field';
 import { ApiRequestError, api } from '@/lib/api-client';
 import { homeForRole } from '@/lib/role-home';
 import { LIMITS } from '@/lib/form-limits';
+import { PASSWORD_HINT, validatePasswordPolicy } from '@/lib/validators/common';
 
 interface LoginResponse {
   csrfToken: string;
@@ -69,6 +70,11 @@ export default function LoginPage() {
   async function submitChange(event: FormEvent) {
     event.preventDefault();
     setChangeError(null);
+    const pwdIssue = validatePasswordPolicy(newPassword);
+    if (pwdIssue) {
+      setChangeError(pwdIssue);
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setChangeError('Konfirmasi password tidak sama');
       return;
@@ -117,6 +123,7 @@ export default function LoginPage() {
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               error={fieldErrors.newPassword}
+              hint={PASSWORD_HINT}
               maxLength={LIMITS.password}
               autoComplete="new-password"
               required
@@ -153,7 +160,9 @@ export default function LoginPage() {
               value={password}
               onChange={(event) => setPassword(event.target.value)}
               error={fieldErrors.password}
-              maxLength={LIMITS.password}
+              /* Batas lama (72) — password policy baru 8–16 hanya untuk password BARU; */
+              /* pemegang password lama tetap bisa mengetik penuh saat login. */
+              maxLength={LIMITS.passwordLegacy}
               autoComplete="current-password"
               required
             />

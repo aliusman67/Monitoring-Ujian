@@ -20,6 +20,7 @@ import { Badge } from '@/components/ui/Badge';
 import { ApiRequestError, api } from '@/lib/api-client';
 import { LIMITS } from '@/lib/form-limits';
 import { cn } from '@/lib/cn';
+import { PASSWORD_HINT, validatePasswordPolicy } from '@/lib/validators/common';
 
 interface ProfileMe {
   id: number;
@@ -104,6 +105,11 @@ export default function ProfilePage() {
     setFieldErrors({});
     setSuccess(null);
 
+    const pwdIssue = validatePasswordPolicy(newPassword);
+    if (pwdIssue) {
+      setFieldErrors({ newPassword: pwdIssue });
+      return;
+    }
     if (newPassword !== confirmPassword) {
       setFieldErrors({ confirmPassword: 'Konfirmasi password tidak sama' });
       return;
@@ -200,7 +206,8 @@ export default function ProfilePage() {
               value={currentPassword}
               onChange={(event) => setCurrentPassword(event.target.value)}
               error={fieldErrors.currentPassword}
-              maxLength={LIMITS.password}
+              /* Password lama bisa > 16 karakter — field ini tidak dibatasi policy baru. */
+              maxLength={LIMITS.passwordLegacy}
               autoComplete="current-password"
               required
             />
@@ -209,7 +216,7 @@ export default function ProfilePage() {
               value={newPassword}
               onChange={(event) => setNewPassword(event.target.value)}
               error={fieldErrors.newPassword}
-              hint="Minimal 8 karakter, memuat huruf dan angka."
+              hint={PASSWORD_HINT}
               maxLength={LIMITS.password}
               autoComplete="new-password"
               required
