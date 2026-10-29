@@ -32,7 +32,13 @@ export const POST = handle(async (request: Request) => {
 
   // Batasi per IP dan per akun: menahan credential stuffing sekaligus
   // penguncian akun orang lain secara sengaja.
-  await rateLimitIp('login', ip === 'unknown' ? undefined : ip, 20, 2_000, 300);
+  // Per-IP = 100/5mnt, BUKAN 20: satu sekolah keluar lewat IP NAT yang sama,
+  // sehingga bucket "per-IP" sebenarnya adalah bucket "per-sekolah".
+  // 20 login/5mnt terbukti mengunci satu sekolah (termasuk admin) saat
+  // aktivitas login serentak — gejala "tiba-tiba tidak bisa login, lalu
+  // normal lagi sendiri" ketika window fixed 5 menit berganti.
+  // Anti-stuffing tetap per-akun (8/5mnt), tidak dilonggarkan.
+  await rateLimitIp('login', ip === 'unknown' ? undefined : ip, 100, 2_000, 300);
   await rateLimit(`login:id:${identifierKey}`, 8, 300);
 
   const user = await prisma.user.findFirst({

@@ -45,7 +45,10 @@ const NAV_BY_ROLE: Record<string, { section: string; items: NavItem[] }> = {
 /** Isi navigasi bersama: dipakai Sidebar desktop maupun drawer MobileNav. */
 export function SidebarContent({ role, className }: { role: string; className?: string }) {
   const pathname = usePathname();
-  const nav = NAV_BY_ROLE[role] ?? NAV_BY_ROLE.admin;
+  // Fallback terkecil-privilege: role tak dikenal (mis. role baru di tabel
+  // roles) mendapat nav guru, BUKAN nav admin — menu admin yang tersesat di
+  // halaman guru pernah bikin "Manajemen Pengguna" muncul untuk non-admin.
+  const nav = NAV_BY_ROLE[role] ?? NAV_BY_ROLE.guru;
 
   return (
     <div className={cn('flex w-full flex-col gap-8 p-6', className)}>

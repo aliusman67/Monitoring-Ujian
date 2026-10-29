@@ -23,6 +23,45 @@ const corsAllowHeaders = [
   'x-signature-key-id',
 ].join(', ');
 
+/**
+ * CSP produksi. Tidak dipasang di dev: HMR Turbopack membuka websocket &
+ * sumber dinamis yang akan dipecah kebijakan ketat, dan dev hanya hidup di
+ * mesin pengembang.
+ *
+ * Pelonggaran yang disengaja dan perlu disadari:
+ *  - script-src 'unsafe-inline': wajib untuk hidrasi Next.js (inline
+ *    bootstrap scripts) tanpa skema nonce; risiko XSS tambahan kecil karena
+ *    output React di-escape dan tidak ada innerHTML di app.
+ *  - https://unpkg.com pada script-src/style-src: swagger-ui untuk /docs
+ *    (halaman khusus admin, src/app/docs/swagger-client.tsx). Menghapus ini
+ *    berarti mem-vendor aset swagger ke /public — follow-up yang disarankan.
+ *  - img-src data: blob:: avatar boleh data-URL; unduhan export lewat blob.
+ * frame-ancestors 'none' sengaja diduplikasi dengan X-Frame-Options DENY
+ * di bawah — XFO sekadar jaring browser lawas, keduanya konsisten.
+ */
+const cspProduction = [
+  "default-src 'self'",
+  "script-src 'self' 'unsafe-inline' https://unpkg.com",
+  "style-src 'self' 'unsafe-inline' https://unpkg.com",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+  "frame-ancestors 'none'",
+].join('; ');
+
+if (isProduction && !process.env.CORS_ORIGIN) {
+  // Bukan fatal: wildcard TIDAK bisa mencuri cookie jalur-web (browser
+  // menolak kredensial lintas-origin + SameSite=lax). Tapi API publik lintas
+  // origin tetap memakai Authorization JWT; kunci ke domain sendiri bila
+  // tidak ada konsumen lain.
+  console.warn(
+    '[security] CORS_ORIGIN tidak diset — Access-Control-Allow-Origin: * di produksi. Set CORS_ORIGIN ke origin frontend Anda.',
+  );
+}
+
 const nextConfig: NextConfig = {
   output: 'standalone',
   reactStrictMode: true,
@@ -67,6 +106,10 @@ const nextConfig: NextConfig = {
                 {
                   key: 'Strict-Transport-Security',
                   value: 'max-age=31536000; includeSubDomains',
+                },
+                {
+                  key: 'Content-Security-Policy',
+                  value: cspProduction,
                 },
               ]
             : []),

@@ -531,11 +531,18 @@ Saat ini baru **endpoint auth** yang dibatasi per proses/Redis:
 
 | Endpoint | Batas |
 |---|---|
-| `/api/auth/login`, `/api/auth/token` | 20 per IP dan 8 per identifier / 5 menit |
+| `/api/auth/login` | 100 per IP dan 8 per identifier / 5 menit¹ |
+| `/api/auth/token` | 300 per IP dan 8 per identifier / 5 menit¹ |
 | `/api/auth/refresh` | 30 per IP dan 20 per user / 5 menit |
 | `/api/auth/forgot-password` | 10 per IP dan 3 per identifier / 15 menit |
 | `/api/auth/reset-password` | 20 per IP / 15 menit |
 | `/api/uploads/question-image` | 20 per IP / 5 menit |
+
+¹ Batas per-IP sengaja longgar (bukan 20): satu sekolah berbagi NAT keluar yang
+sama, sehingga bucket "per-IP" adalah bucket "per-sekolah". 20 login/5 menit
+ternyata mengunci seluruh sekolah (termasuk admin) saat login serentak —
+gejalanya `429 RATE_LIMITED` yang pulih sendiri tiap 5 menit. Pertahanan
+credential stuffing yang sesungguhnya ada di batas per-identifier (8/5 menit).
 
 Selain itu: stream SSE dibatasi **maks 12 koneksi aktif per quiz** (`409` bila
 penuh — tutup tab monitoring lain). Batas dihitung lewat Redis bila `REDIS_URL`
@@ -1388,7 +1395,7 @@ Status selain `joined|in_progress` → `409`; `typeCode` tak dikenal → `422`
 dengan `details.typeCode`.
 
 **Toleransi keluar aplikasi (server):** event `APP_BACKGROUND` yang membawa
-`durationMs` < `APP_EXIT_TOLERANCE_MS` (default 2000) diabaikan — tidak
+`durationMs` < `APP_EXIT_TOLERANCE_MS` (default 500) diabaikan — tidak
 dicatat, tidak menambah hitungan, dilaporkan di `ignored`. Klien mobile mengirim
 jeda apa adanya (termasuk jeda setelah aplikasi ditutup paksa) dan server yang
 memutuskan. Event tanpa `durationMs` tetap dicatat seperti sebelumnya.

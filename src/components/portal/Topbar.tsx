@@ -97,7 +97,10 @@ export function Topbar({ role }: { role: string }) {
   }, [open]);
 
   const segment = pathname.split('/').filter(Boolean)[0] ?? 'dashboard';
-  const portalName = me?.role === 'guru' ? 'Portal Guru' : 'Portal Admin';
+  // Sumber role: prop dari session server (selalu ada sejak render pertama).
+  // `me` baru terisi setelah fetch /api/auth/me — sebelumnya `me?.role` null
+  // membuat label default ke "Portal Admin" di semua halaman guru.
+  const portalName = (me?.role ?? role) === 'admin' ? 'Portal Admin' : 'Portal Guru';
   const crumb = CRUMB_LABEL[segment] ?? segment;
 
   async function logout() {
