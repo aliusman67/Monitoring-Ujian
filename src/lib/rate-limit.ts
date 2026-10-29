@@ -93,6 +93,13 @@ export async function rateLimit(bucketKey: string, limit: number, windowSeconds:
       }
       return;
     } catch (error) {
+      // PENTING: `enforce()` di dalam try ikut ter-catch oleh blok ini.
+      // ApiError RATE_LIMITED berarti LIMITNYA yang kelewat — bukan Redis
+      // yang rusak. Tanpa rethrow ini, 429 dari jalur Redis "diam-diam
+      // dihapus" lalu dihitung ulang dari nol di bucket memori per-proses,
+      // sehingga pembatas laju praktis tidak pernah mengunci penyerang
+      // (gejala teramati: 12 login salah beruntun per akun, tetap 401).
+      if (error instanceof ApiError) throw error;
       // Redis sedang tidak sehat: catat sekali per tipe error lalu jatuh ke memori.
       console.warn('[rate-limit] Redis gagal, fallback ke memori:', (error as Error).message);
     }

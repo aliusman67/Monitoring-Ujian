@@ -57,9 +57,12 @@ export const env = {
   /**
    * Toleransi keluar aplikasi (ms): event APP_BACKGROUND dengan durationMs di
    * bawah nilai ini diabaikan server (tidak dicatat, tidak dihitung). PRD OQ-02.
+   * 500 ms (keputusan 2026-10-29: di bawah 1 detik) — cukup untuk menyerap
+   * noise transisi AppState/fokus jendela Android; klien mobile sudah mengirim
+   * semua jeda ≥ 300 ms (MIN_REPORTED_GAP_MS).
    */
   get appExitToleranceMs() {
-    return int('APP_EXIT_TOLERANCE_MS', 2000, 0);
+    return int('APP_EXIT_TOLERANCE_MS', 500, 0);
   },
   get passwordResetTtlMinutes() {
     return int('PASSWORD_RESET_TTL_MINUTES', 60);

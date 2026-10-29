@@ -28,7 +28,11 @@ export const POST = handle(async (request: Request) => {
   const identifier = body.identifier;
   const identifierKey = identifier.toLowerCase();
 
-  await rateLimitIp('token', ip === 'unknown' ? undefined : ip, 20, 2_000, 300);
+  // Per-IP longgar (300/5mnt) karena NAT sekolah: login massal siswa
+  // menjelang ujian memakai satu IP bersama (lihat alasan yang sama di
+  // /api/auth/login). Pembatas anti-stuffing yang sebenarnya adalah bucket
+  // per-akun di bawah.
+  await rateLimitIp('token', ip === 'unknown' ? undefined : ip, 300, 2_000, 300);
   await rateLimit(`token:id:${identifierKey}`, 8, 300);
 
   // Username untuk semua role; NIP khusus guru (lihat docs/API.md).
