@@ -94,7 +94,11 @@ export async function saveUploadedImage(
   const dir = path.join(uploadsRoot(), subdir);
   await mkdir(dir, { recursive: true });
   const filename = `${randomBytes(16).toString('hex')}.${sniffed.ext}`;
-  await writeFileAtomic(path.join(dir, filename), bytes);
+  // turbopackIgnore: UPLOAD_DIR adalah volume RUNTIME (named volume
+  // `uploads` di container) — bukan input build. Tanpa opt-out ini tracer
+  // statis menganggap seluruh project ikut "dibaca" dan menyalinnya ke
+  // .next/standalone (warning "Dynamic filesystem access" saat build prod).
+  await writeFileAtomic(path.join(/*turbopackIgnore: true*/ dir, filename), bytes);
   return { filename, mime: sniffed.mime };
 }
 
@@ -102,8 +106,8 @@ async function writeFileAtomic(absPath: string, bytes: Uint8Array): Promise<void
   // Tulis .tmp lalu rename: pembaca tidak pernah melihat file setengah jadi.
   const tmp = `${absPath}.tmp-${randomBytes(4).toString('hex')}`;
   try {
-    await writeFile(tmp, bytes);
-    await rename(tmp, absPath);
+    await writeFile(/*turbopackIgnore: true*/ tmp, bytes);
+    await rename(/*turbopackIgnore: true*/ tmp, absPath);
   } catch (error) {
     await unlink(tmp).catch(() => undefined);
     throw error;
@@ -127,9 +131,10 @@ export async function readUploadedImage(
   if (!abs) return null;
 
   try {
-    const info = await stat(abs);
+    // Volume runtime (lihat catatan turbopackIgnore di saveUploadedImage).
+    const info = await stat(/*turbopackIgnore: true*/ abs);
     if (!info.isFile()) return null;
-    const bytes = await readFile(abs);
+    const bytes = await readFile(/*turbopackIgnore: true*/ abs);
     const ext = filename.slice(filename.lastIndexOf('.') + 1);
     const mime = IMAGE_SIGNATURES.find((s) => s.ext === ext)?.mime ?? 'application/octet-stream';
     return { bytes, mime };

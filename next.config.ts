@@ -52,15 +52,11 @@ const cspProduction = [
   "frame-ancestors 'none'",
 ].join('; ');
 
-if (isProduction && !process.env.CORS_ORIGIN) {
-  // Bukan fatal: wildcard TIDAK bisa mencuri cookie jalur-web (browser
-  // menolak kredensial lintas-origin + SameSite=lax). Tapi API publik lintas
-  // origin tetap memakai Authorization JWT; kunci ke domain sendiri bila
-  // tidak ada konsumen lain.
-  console.warn(
-    '[security] CORS_ORIGIN tidak diset — Access-Control-Allow-Origin: * di produksi. Set CORS_ORIGIN ke origin frontend Anda.',
-  );
-}
+// CATATAN: peringatan "CORS_ORIGIN kosong saat runtime" TIDAK dipasang di
+// sini. Dengan output:standalone, next.config hanya dievaluasi pada saat
+// `next build` (image dibangun tanpa .env.production => selalu berisik di
+// log deploy) sementara server.js runtime memakai config hasil build.
+// Cek runtime yang sesungguhnya ada di src/instrumentation.ts.
 
 const nextConfig: NextConfig = {
   output: 'standalone',
