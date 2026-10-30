@@ -510,7 +510,7 @@ Kode tinggal di tabel `violation_types` (di-seed dari
 | NAVIGATION — navigasi & fullscreen | `FULLSCREEN_EXIT`, `PAGE_RELOAD`, `PAGE_LEAVE_ATTEMPT` |
 | INPUT — input & developer tools | `COPY_ATTEMPT`, `PASTE_ATTEMPT`, `RIGHT_CLICK`, `DEVTOOLS_OPEN`, `PRINT_SCREEN` |
 | CAMERA — proctoring kamera | `FACE_NOT_DETECTED`, `MULTIPLE_FACES`, `CAMERA_BLOCKED`, `PERMISSION_REVOKED` |
-| OTHER — lainnya & integritas perangkat | `SCREENSHOT_TAKEN`, `SCREEN_RECORDING`, `USB_DEBUGGING`, `ROOT_OR_JAILBREAK`, `EMULATOR_DETECTED`, `NETWORK_DISCONNECT`, `OTHER` |
+| OTHER — lainnya & integritas perangkat | `SCREENSHOT_TAKEN`, `SCREEN_RECORDING`, `USB_DEBUGGING`, `ROOT_DETECTED`, `DEBUGGER_ATTACHED`, `EMULATOR_DETECTED`, `SSL_MITM_DETECTED`, `NETWORK_DISCONNECT`, `OTHER` |
 
 Jenis bertanda mobile (`APP_BACKGROUND`, `SCREENSHOT_TAKEN`, dsb.) dikirim oleh
 aplikasi siswa Android/iOS; jenis web (`RIGHT_CLICK`, `DEVTOOLS_OPEN`,

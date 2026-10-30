@@ -284,6 +284,16 @@ fi
 
 # ---------- 6. hardening ----------
 step "6/8 Hardening (ufw, fail2ban, auto-update)"
+
+# Redis memperingatkan "Memory overcommit must be enabled" dan BGSAVE/replikasi
+# bisa gagal di bawah tekanan memori bila vm.overcommit_memory=0. Setting ini
+# tingkat HOST kernel (tidak bisa dari dalam container), jadi dipersist di sini.
+if [ "$(cat /proc/sys/vm/overcommit_memory)" != "1" ]; then
+  echo 'vm.overcommit_memory = 1' > /etc/sysctl.d/99-redis-overcommit.conf
+  sysctl -w vm.overcommit_memory=1 >/dev/null
+  ok "vm.overcommit_memory=1 (persist di /etc/sysctl.d/99-redis-overcommit.conf)"
+else ok "vm.overcommit_memory=1 sudah aktif"; fi
+
 ufw allow OpenSSH >/dev/null
 ufw allow 80/tcp  >/dev/null
 ufw allow 443/tcp >/dev/null

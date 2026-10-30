@@ -54,8 +54,12 @@ export const VIOLATION_TYPES: ViolationTypeSeed[] = [
   { code: 'SCREENSHOT_TAKEN', label: 'Tangkapan layar diambil (perangkat)', category: 'OTHER' },
   { code: 'SCREEN_RECORDING', label: 'Perekaman layar terdeteksi', category: 'OTHER' },
   { code: 'USB_DEBUGGING', label: 'USB debugging aktif', category: 'OTHER' },
-  { code: 'ROOT_OR_JAILBREAK', label: 'Perangkat ter-root/jailbreak', category: 'OTHER' },
-  { code: 'EMULATOR_DETECTED', label: 'Perangkat terdeteksi emulator', category: 'OTHER' },
+  // Kode aplikasi mobile (kontrak: README §Proteksi Perangkat mobile-quiz).
+  // ROOT_DETECTED menggantikan ROOT_OR_JAILBREAK — tidak ada pengirim kode lama.
+  { code: 'ROOT_DETECTED', label: 'Perangkat Dimodifikasi', category: 'OTHER' },
+  { code: 'DEBUGGER_ATTACHED', label: 'Debugger Terhubung', category: 'OTHER' },
+  { code: 'EMULATOR_DETECTED', label: 'Berjalan di Emulator', category: 'OTHER' },
+  { code: 'SSL_MITM_DETECTED', label: 'Koneksi Dicegat', category: 'OTHER' },
   { code: 'NETWORK_DISCONNECT', label: 'Koneksi terputus', category: 'OTHER' },
   { code: 'OTHER', label: 'Lainnya', category: 'OTHER' },
 ];

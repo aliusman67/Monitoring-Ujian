@@ -23,6 +23,22 @@ export const NODE_ID = `${process.pid}-${Date.now()}-${Math.random().toString(36
 let mainClient: Redis | null = null;
 let subscriberClient: Redis | null = null;
 
+/**
+ * Log peringatan Redis yang di-throttle: maksimal 1x per interval per tag.
+ * Tanpa ini, setiap request saat Redis restart mencetak warn yang sama
+ * (banjir log persis saat insiden sedang terjadi).
+ */
+const WARN_INTERVAL_MS = 60_000;
+const lastWarnAt = new Map<string, number>();
+
+export function warnRedisThrottled(tag: string, message: string): void {
+  const now = Date.now();
+  const prev = lastWarnAt.get(tag) ?? 0;
+  if (now - prev < WARN_INTERVAL_MS) return;
+  lastWarnAt.set(tag, now);
+  console.warn(`${tag} ${message}`);
+}
+
 /** Client utama (perintah KV/pub). Null bila REDIS_URL tidak diset. */
 export function getRedis(): Redis | null {
   if (!env.redisUrl) return null;
@@ -38,10 +54,21 @@ export function getRedis(): Redis | null {
     });
     mainClient.on('error', (error) => {
       // Jangan mengulang pesan yang sama tiap retry: cukup sesekali.
-      console.warn('[redis] error:', (error as Error).message);
+      warnRedisThrottled('[redis] error:', (error as Error).message);
     });
   }
   return mainClient;
+}
+
+/**
+ * Client utama HANYA bila koneksi siap dipakai. Saat Redis restart/reconnect,
+ * status selain 'ready' + enableOfflineQueue:false pasti melempar
+ * "Stream isn't writeable" — pemanggil yang punya fallback in-memory lebih
+ * baik langsung ke jalur memori tanpa membuat exception per request.
+ */
+export function getReadyRedis(): Redis | null {
+  const client = getRedis();
+  return client && client.status === 'ready' ? client : null;
 }
 
 /**
@@ -61,7 +88,7 @@ export function getRedisSubscriber(): Redis | null {
     // resubscribe otomatis; pesan yang hilang di sela itu diterima kembali
     // lewat polling /monitor oleh klien (fallback yang sudah terdokumentasi).
     subscriberClient.on('error', (error) => {
-      console.warn('[redis-sub] error:', (error as Error).message);
+      warnRedisThrottled('[redis-sub] error:', (error as Error).message);
     });
   }
   return subscriberClient;

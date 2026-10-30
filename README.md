@@ -351,9 +351,9 @@ yang harus dijaga saat mengubah backend (checklist migrasi lengkap ada di
    "metadata" }] }` — kirim `clientEventId` unik per event agar retry tidak
    terhitung ganda. Jenis mobile: `APP_BACKGROUND`, `SPLIT_SCREEN`,
    `NOTIFICATION_SHADE`, `LOCK_SCREEN`, `INCOMING_CALL`, `SCREENSHOT_TAKEN`,
-   `SCREEN_RECORDING`, `USB_DEBUGGING`, `ROOT_OR_JAILBREAK`,
-   `EMULATOR_DETECTED`, `PERMISSION_REVOKED`, `NETWORK_DISCONNECT` — sertakan
-   `metadata.platform/model/osVersion`.
+   `SCREEN_RECORDING`, `USB_DEBUGGING`, `ROOT_DETECTED`, `DEBUGGER_ATTACHED`,
+   `EMULATOR_DETECTED`, `SSL_MITM_DETECTED`, `PERMISSION_REVOKED`,
+   `NETWORK_DISCONNECT` — sertakan `metadata.platform/model/osVersion`.
 
 Detail request/response: `docs/API.md` §"Sisi siswa (web dan mobile)".
 
