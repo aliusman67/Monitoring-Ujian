@@ -1,5 +1,5 @@
 import { ApiError } from './http';
-import { getRedis, key } from './redis';
+import { getReadyRedis, key, warnRedisThrottled } from './redis';
 
 /**
  * Pembatas laju untuk endpoint sensitif (login, lupa password, heartbeat,
@@ -78,7 +78,9 @@ return {n, ttl}
 `;
 
 export async function rateLimit(bucketKey: string, limit: number, windowSeconds: number): Promise<void> {
-  const redis = getRedis();
+  // getReadyRedis() null saat Redis belum/ tidak lagi terhubung (mis. restart):
+  // langsung ke jalur memori tanpa exception "Stream isn't writeable" per request.
+  const redis = getReadyRedis();
   if (redis) {
     try {
       const result = (await redis.eval(
@@ -100,15 +102,15 @@ export async function rateLimit(bucketKey: string, limit: number, windowSeconds:
       // sehingga pembatas laju praktis tidak pernah mengunci penyerang
       // (gejala teramati: 12 login salah beruntun per akun, tetap 401).
       if (error instanceof ApiError) throw error;
-      // Redis sedang tidak sehat: catat sekali per tipe error lalu jatuh ke memori.
-      console.warn('[rate-limit] Redis gagal, fallback ke memori:', (error as Error).message);
+      // Redis sedang tidak sehat: catat (di-throttle, 1x/menit) lalu jatuh ke memori.
+      warnRedisThrottled('[rate-limit] Redis gagal, fallback ke memori:', (error as Error).message);
     }
   }
   rateLimitMemory(bucketKey, limit, windowSeconds);
 }
 
 export async function resetRateLimit(bucketKey: string): Promise<void> {
-  const redis = getRedis();
+  const redis = getReadyRedis();
   if (redis) {
     try {
       await redis.del(key('rl', bucketKey));

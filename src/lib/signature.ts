@@ -1,7 +1,7 @@
 import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { env } from './env';
 import { ApiError } from './http';
-import { getRedis, key as redisKey } from './redis';
+import { getReadyRedis, key as redisKey, warnRedisThrottled } from './redis';
 import type { AuthContext } from './auth';
 
 /**
@@ -131,7 +131,9 @@ function sweepNonces(now: number) {
  * window replay-nya kecil.
  */
 async function claimNonce(scope: string, nonce: string, ttlMs: number): Promise<boolean> {
-  const redis = getRedis();
+  // Null saat koneksi belum siap (mis. Redis restart) -> langsung jalur memori,
+  // tanpa exception "Stream isn't writeable" per request bertanda tangan.
+  const redis = getReadyRedis();
   if (redis) {
     try {
       const reply = await redis.set(redisKey('nonce', scope, nonce), '1', 'PX', ttlMs, 'NX');
@@ -139,7 +141,7 @@ async function claimNonce(scope: string, nonce: string, ttlMs: number): Promise<
       if (reply === null) return false; // sudah pernah dipakai
       // Reply tak terduga: jatuh ke memori, jangan tolak request sah.
     } catch (error) {
-      console.warn('[signature] Redis gagal untuk nonce, fallback memori:', (error as Error).message);
+      warnRedisThrottled('[signature] Redis gagal untuk nonce, fallback memori:', (error as Error).message);
     }
   }
 

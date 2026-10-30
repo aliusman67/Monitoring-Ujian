@@ -1,4 +1,4 @@
-import { getRedis, getRedisSubscriber, key, NODE_ID } from '../redis';
+import { getRedis, getRedisSubscriber, key, NODE_ID, warnRedisThrottled } from '../redis';
 
 /**
  * Bus event untuk live monitoring (Server-Sent Events).
@@ -97,7 +97,7 @@ export function subscribe(quizId: number, listener: Listener): () => void {
   if (wasEmpty && ensureSubscriber()) {
     getRedisSubscriber()
       ?.subscribe(channelName(quizId))
-      .catch((error) => console.warn('[event-bus] subscribe Redis gagal:', (error as Error).message));
+      .catch((error) => warnRedisThrottled('[event-bus] subscribe Redis gagal:', (error as Error).message));
   }
 
   return () => {
@@ -125,7 +125,7 @@ export function publish(quizId: number, type: MonitorEventType, payload: Record<
   // yang event-nya cuma indikator monitoring.
   redis
     .publish(channelName(quizId), JSON.stringify({ node: NODE_ID, event }))
-    .catch((error) => console.warn('[event-bus] publish Redis gagal:', (error as Error).message));
+    .catch((error) => warnRedisThrottled('[event-bus] publish Redis gagal:', (error as Error).message));
 }
 
 /** Alias semantik untuk event tingkat quiz (start/end). */
