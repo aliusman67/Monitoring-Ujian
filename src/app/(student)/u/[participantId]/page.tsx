@@ -8,6 +8,7 @@ import { Card } from '@/components/ui/Card';
 import { Button } from '@/components/ui/Button';
 import { ParticipantStatusBadge, QuizStatusBadge } from '@/components/ui/Badge';
 import { ApiRequestError, api } from '@/lib/api-client';
+import { isJoinExpired, isJoinLocked, joinOpensAtMs } from '@/lib/join-window';
 
 interface OwnRow {
   participantId: number;
@@ -115,11 +116,34 @@ export default function WaitingRoomPage() {
             Selama ujian: jangan pindah tab, jangan keluar dari fullscreen, dan jangan menutup halaman.
             Pelanggaran tercatat otomatis dan dapat menghentikan sesi Anda.
           </div>
-          {row.status === 'invited' && (
-            <Button onClick={join} loading={busy}>
-              Gabung ruang tunggu
-            </Button>
-          )}
+          {row.status === 'invited' &&
+            (isJoinExpired(row.quiz, Date.now()) ? (
+              // Jendela ujian lewat seluruhnya — server juga menolak join (409).
+              <>
+                <Button disabled>Pendaftaran ditutup</Button>
+                <p className="text-[13px] text-muted">
+                  Batas waktu ujian ini telah terlewati tanpa dimulai — hubungi pengawas/guru Anda.
+                </p>
+              </>
+            ) : isJoinLocked(row.quiz, Date.now()) ? (
+              // Jendela gabung 15 menit sebelum mulai (lib/join-window.ts,
+              // cerminan di app mobile). Poll 5 dtk di atas menyegarkan state.
+              <>
+                <Button disabled>Ruang tunggu belum dibuka</Button>
+                <p className="text-[13px] text-muted">
+                  Pendaftaran dibuka pukul{' '}
+                  {new Date(joinOpensAtMs(row.quiz) ?? Date.now()).toLocaleTimeString('id-ID', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  })}
+                  .
+                </p>
+              </>
+            ) : (
+              <Button onClick={join} loading={busy}>
+                Gabung ruang tunggu
+              </Button>
+            ))}
           {row.status === 'joined' && row.quiz.status === 'ongoing' && (
             <Button onClick={start} loading={busy}>
               Mulai mengerjakan
