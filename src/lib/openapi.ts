@@ -1117,7 +1117,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
       post: {
         tags: ['Student'],
         summary:
-          'Masuk ruang tunggu (SISWA, milik sendiri) — invited → joined; tidak ada join code. Hanya dibuka 15 menit sebelum scheduledStartAt (quiz masih scheduled) dan ditutup total setelah scheduledEndAt lewat',
+          'Masuk ruang tunggu (SISWA, milik sendiri) — invited → joined; tidak ada join code. Bebas sejak quiz dipublish; ditolak hanya setelah scheduledEndAt lewat',
         parameters: [participantPath],
         requestBody: { content: { 'application/json': { schema: { type: 'object' }, example: {} } } },
         responses: {
@@ -1127,7 +1127,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
             joinedAt: X.now,
           }),
           404: error('NOT_FOUND', 'peserta bukan milik siswa ini'),
-          409: error('CONFLICT', 'ujian sudah berakhir / sudah bergabung / jendela gabung belum terbuka (kurang dari 15 menit sebelum mulai) / batas waktu ujian terlewat (setelah scheduledEndAt)'),
+          409: error('CONFLICT', 'ujian sudah berakhir / sudah bergabung / batas waktu ujian terlewat (setelah scheduledEndAt)'),
         },
       },
     },
