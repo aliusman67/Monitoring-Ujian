@@ -354,7 +354,7 @@ Respons `409 CONFLICT` dengan rincian bentrok:
 | GET | `/api/quizzes/{id}/monitor/stream` | GURU/ADMIN | Server-Sent Events untuk pembaruan realtime. |
 | GET | `/api/quizzes/{id}/participants/{participantId}` | GURU/ADMIN | Detail satu peserta beserta linimasa pelanggaran dan jawabannya. |
 | POST | `/api/quizzes/{id}/participants/{participantId}/kick` | GURU/ADMIN | Keluarkan peserta. Body `{ "reason": "..." }` (3-255 char). |
-| POST | `/api/quizzes/{id}/end` | GURU/ADMIN | Akhiri quiz: `in_progress` → `timed_out`, yang tak pernah join → `absent`, skor dihitung ulang massal. |
+| POST | `/api/quizzes/{id}/end` | GURU/ADMIN | Akhiri quiz: `in_progress` → `timed_out`, yang tak pernah join → `absent`, skor dihitung ulang massal. Quiz `ongoing` yang melewati `scheduledEndAt` juga ditutup **otomatis** oleh server (sweep ±15 detik, hasil identik dengan end manual; event `quiz.ended` dengan `endedBy: "system:timeout"`). |
 
 Event SSE yang dikirim: `connected`, `quiz.started`, `quiz.ended`,
 `participant.joined`, `participant.started`, `participant.submitted`,
@@ -413,7 +413,7 @@ sheet sebagai tabel (generator PDF minimal tanpa dependensi,
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
 | GET | `/api/student/quizzes` | SISWA | Daftar kepesertaan quiz miliknya beserta `action` yang disarankan. |
-| POST | `/api/student/participants/{id}/join` | SISWA | Masuk ruang tunggu (`invited` → `joined`). |
+| POST | `/api/student/participants/{id}/join` | SISWA | Masuk ruang tunggu (`invited` → `joined`). Hanya dibuka **15 menit sebelum** `scheduledStartAt` dan **tutup total setelah** `scheduledEndAt` — di luar itu `409` (lihat §Jendela gabung). |
 | GET | `/api/student/participants/{id}/waiting-room` | SISWA | Ruang tunggu sisi siswa: info quiz + daftar peserta (nama & sudah bergabung saja). |
 | POST | `/api/student/participants/{id}/start` | SISWA | Mulai mengerjakan (`joined` → `in_progress`, baris jawaban dibuat). |
 | GET | `/api/student/participants/{id}/questions` | SISWA | Ambil soal (tanpa kunci jawaban). |
@@ -427,6 +427,26 @@ sheet sebagai tabel (generator PDF minimal tanpa dependensi,
 sudah dimaterialisasi saat guru mempublish quiz (dari target kelas/siswa); siswa
 cukup memanggil `GET /api/student/quizzes` untuk menemukan `participantId`-nya,
 lalu `join` → tunggu Start guru → `start` → kerjakan.
+
+### Jendela gabung
+
+Selama quiz masih `scheduled`, `join` ditolak `409` dengan pesan
+`Pendaftaran dibuka 15 menit sebelum ujian dimulai` sampai
+`scheduledStartAt − 15 menit` tercapai. Quiz yang sudah `ongoing` tidak
+terkunci — Start guru adalah sinyal resmi masuk, termasuk bila molor dari
+jadwal.
+
+Sebaliknya, setelah `scheduledEndAt` lewat, `join` selalu ditolak `409`
+(`Waktu ujian telah melewati batasnya...`) — termasuk quiz `scheduled` yang
+tidak pernah dimulai guru lalu tanggalnya terlewat, dan `ongoing` yang belum
+sempat tersweep penutup otomatis.
+
+Batas ini satu sumber kebenaran di `src/lib/join-window.ts` (dipakai endpoint
+join dan portal web siswa) dan dicerminkan di aplikasi mobile
+(`mobile-quiz/src/lib/status.ts`, `JOIN_LEAD_MS` + `isJoinExpired`) — ubah
+keduanya bersama. `GET /api/student/quizzes` tetap mengembalikan
+`action: "join"` di luar jendela ini; yang mengunci adalah UI klien +
+penolakan server.
 
 ### Alur pengerjaan
 

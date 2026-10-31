@@ -30,10 +30,16 @@ export async function startAttempt(
 
   const quiz = await tx.quiz.findUniqueOrThrow({
     where: { id: participant.quizId },
-    select: { id: true, status: true, randomizeQuestions: true, randomizeAnswers: true },
+    select: { id: true, status: true, scheduledEndAt: true, randomizeQuestions: true, randomizeAnswers: true },
   });
   if (quiz.status !== 'ongoing') {
     throw ApiError.unprocessable('Ujian belum dimulai oleh pengawas');
+  }
+  // Jendela waktu berakhir: tolak START baru meski quiz masih `ongoing`
+  // (penutupan otomatis berjalan tiap beberapa detik — celah kecil di antara
+  // sapuan tidak boleh bisa dipakai memulai ujian lewat batas waktu).
+  if (quiz.scheduledEndAt <= new Date()) {
+    throw ApiError.unprocessable('Waktu pengerjaan ujian telah berakhir');
   }
 
   const questions = await tx.quizQuestion.findMany({
