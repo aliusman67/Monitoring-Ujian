@@ -135,8 +135,17 @@ export function QuizWizard({ mode, quizId }: QuizWizardProps) {
         next.endAt = 'Waktu selesai harus setelah waktu mulai.';
       }
     }
-    if (target >= 2 && draft.questions.length === 0) {
-      next.questions = 'Pilih minimal satu soal.';
+    if (target >= 2) {
+      if (draft.questions.length === 0) {
+        next.questions = 'Pilih minimal satu soal.';
+      } else if (
+        draft.questions.some((q) => !Number.isFinite(q.points) || q.points < 0.25 || q.points > 1000)
+      ) {
+        // Cermin quizQuestionPickSchema (min 0.25, max 1000). Tanpa ini, poin
+        // yang dikosongkan guru (input number -> 0/NaN) baru ketahuan saat
+        // server menolak dengan pesan generik "Data yang dikirim tidak valid".
+        next.questions = 'Poin setiap soal harus antara 0,25 dan 1000.';
+      }
     }
     if (target >= 3 && draft.classIds.length === 0 && draft.studentIds.length === 0) {
       next.targets = 'Pilih minimal satu kelas atau siswa.';
@@ -158,6 +167,15 @@ export function QuizWizard({ mode, quizId }: QuizWizardProps) {
     setStep((current) => Math.min(current + 1, WIZARD_STEPS.length - 1));
   }
 
+  /** Lompat ke langkah pertama yang memiliki error validasi. */
+  function focusFirstError(all: Record<string, string>) {
+    if (all.title || all.description) setStep(0);
+    else if (all.startAt || all.endAt) setStep(1);
+    else if (all.questions) setStep(2);
+    else if (all.targets) setStep(3);
+    else if (all.passingScore) setStep(4);
+  }
+
   function applySaveError(error: unknown): boolean {
     const conflictList = conflictsFromError(error);
     if (conflictList) {
@@ -167,8 +185,14 @@ export function QuizWizard({ mode, quizId }: QuizWizardProps) {
       return true;
     }
     if (error instanceof ApiRequestError) {
-      setFormError(error.body.message);
-      setErrors((current) => ({ ...current, ...error.fieldErrors }));
+      const fields = error.fieldErrors;
+      const keys = Object.keys(fields);
+      // Pesan server untuk VALIDATION_ERROR bersifat generik ("Data yang
+      // dikirim tidak valid"); detail per-field ada di `details`. Tampilkan
+      // pesan field pertama agar guru tahu apa yang harus diperbaiki —
+      // kunci seperti `questions.0.points` tidak terpetakan ke input mana pun.
+      setFormError(keys.length > 0 ? `${fields[keys[0]]}` : error.body.message);
+      setErrors((current) => ({ ...current, ...fields }));
     } else {
       setFormError('Tidak dapat menghubungi server. Coba lagi.');
     }
@@ -191,9 +215,14 @@ export function QuizWizard({ mode, quizId }: QuizWizardProps) {
   async function saveDraft() {
     setFormError(null);
     setConflicts(null);
-    if (!draft.title.trim()) {
-      setErrors({ title: 'Judul wajib diisi sebelum menyimpan draf.' });
-      setStep(0);
+    // Server menolak draft yang tidak lengkap (jadwal kosong -> "Format
+    // tanggal/waktu tidak valid", tanpa soal/target -> 422 generik). Validasi
+    // penuh di klien dengan pesan per-field jauh sebelum request dikirim —
+    // inilah sumber bug "Data yang dikirim tidak valid" saat membuat ujian.
+    const all = validateStep(5);
+    if (Object.keys(all).length > 0) {
+      setErrors(all);
+      focusFirstError(all);
       return;
     }
     setSaving(true);
@@ -214,12 +243,7 @@ export function QuizWizard({ mode, quizId }: QuizWizardProps) {
     const all = validateStep(5);
     if (Object.keys(all).length > 0) {
       setErrors(all);
-      // lompat ke langkah pertama yang bermasalah
-      if (all.title || all.description) setStep(0);
-      else if (all.startAt || all.endAt) setStep(1);
-      else if (all.questions) setStep(2);
-      else if (all.targets) setStep(3);
-      else if (all.passingScore) setStep(4);
+      focusFirstError(all);
       return;
     }
     setPublishing(true);

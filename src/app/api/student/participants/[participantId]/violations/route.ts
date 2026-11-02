@@ -82,12 +82,25 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     (item) =>
       !(item.typeCode === APP_BACKGROUND && item.durationMs !== undefined && item.durationMs < toleranceMs),
   );
-  const ignored = body.violations.length - counted.length;
+  const toleranceIgnored = body.violations.length - counted.length;
   if (counted.length === 0) {
-    return ok({ recorded: 0, ignored, violationCount: participant.violationCount, terminated: false });
+    return ok({ recorded: 0, ignored: toleranceIgnored, deduped: 0, violationCount: participant.violationCount, terminated: false });
   }
 
-  const rows = counted.map((item) => {
+  // Dedup DALAM batch: satu aksi fisik (mis. masuk split-screen) bisa memicu
+  // beberapa event typeCode sama dengan clientEventId berbeda dalam satu
+  // request — hanya kejadian pertama per tipe yang dipertahankan.
+  const dedupWindowMs = env.violationDedupWindowMs;
+  const seenTypes = new Set<string>();
+  const unique: typeof counted = [];
+  for (const item of counted) {
+    if (seenTypes.has(item.typeCode)) continue;
+    seenTypes.add(item.typeCode);
+    unique.push(item);
+  }
+  const batchDupes = counted.length - unique.length;
+
+  const toRow = (item: (typeof unique)[number]) => {
     const occurredAt = item.occurredAt && item.occurredAt > earliest && item.occurredAt <= now
       ? item.occurredAt
       : now;
@@ -102,11 +115,67 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
       occurredAt,
       metadata: Object.keys(metadata).length > 0 ? (metadata as Prisma.InputJsonObject) : Prisma.JsonNull,
     };
-  });
+  };
 
   const result = await prisma.$transaction(async (tx) => {
-    const created = await tx.violation.createMany({ data: rows, skipDuplicates: true });
-    if (created.count === 0) return { recorded: 0, violationCount: participant.violationCount, terminated: false };
+    // Kunci advisory per peserta: serialisasi request CONCURRENT dari sesi
+    // yang sama. Tanpa ini dua POST bersamaan (klien mengirim burst dari
+    // transisi AppState) bisa sama-sama lolos cek jendela dedup di bawah dan
+    // mencatat aksi fisik yang sama dua kali.
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(${participantId})`;
+
+    // Dedup LINTAS request: tipe yang sudah tercatat dalam jendela dedup
+    // dianggap kejadian fisik yang sama — buang.
+    let toRecord = unique;
+    let recentDupes = 0;
+    if (dedupWindowMs > 0) {
+      const recent = await tx.violation.findMany({
+        where: {
+          quizParticipantId: participantId,
+          typeCode: { in: [...seenTypes] },
+          occurredAt: { gte: new Date(now.getTime() - dedupWindowMs) },
+        },
+        select: { typeCode: true },
+        distinct: ['typeCode'],
+      });
+      if (recent.length > 0) {
+        const recentTypes = new Set(recent.map((row) => row.typeCode));
+        toRecord = unique.filter((item) => !recentTypes.has(item.typeCode));
+        recentDupes = unique.length - toRecord.length;
+      }
+    }
+    // Snapshot `participant.violationCount` dibaca SEBELUM kunci advisory
+    // dipegang — request concurrent yang kalah balapan akan melihat angka
+    // basi. Baca ulang di dalam tx (sudah memegang kunci) agar respons
+    // dedup/skip-duplicate tetap membawa hitungan terkini.
+    const freshCount = async () =>
+      (
+        await tx.quizParticipant.findUniqueOrThrow({
+          where: { id: participantId },
+          select: { violationCount: true },
+        })
+      ).violationCount;
+
+    if (toRecord.length === 0) {
+      return {
+        recorded: 0,
+        deduped: batchDupes + recentDupes,
+        recordedItems: [] as typeof unique,
+        violationCount: await freshCount(),
+        terminated: false,
+      };
+    }
+
+    const created = await tx.violation.createMany({ data: toRecord.map(toRow), skipDuplicates: true });
+    if (created.count === 0) {
+      return {
+        recorded: 0,
+        deduped: batchDupes + recentDupes,
+        recordedItems: [] as typeof unique,
+        violationCount: await freshCount(),
+        terminated: false,
+      };
+    }
 
     const updated = await tx.quizParticipant.update({
       where: { id: participantId },
@@ -137,10 +206,16 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
       }
     }
 
-    return { recorded: created.count, violationCount: updated.violationCount, terminated };
+    return {
+      recorded: created.count,
+      deduped: batchDupes + recentDupes,
+      recordedItems: toRecord.slice(0, created.count),
+      violationCount: updated.violationCount,
+      terminated,
+    };
   });
 
-  for (const item of counted.slice(0, 5)) {
+  for (const item of result.recordedItems.slice(0, 5)) {
     publish(participant.quizId, 'violation.recorded', {
       quizId: participant.quizId,
       participantId,
@@ -172,7 +247,8 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
 
   return ok({
     recorded: result.recorded,
-    ignored,
+    ignored: toleranceIgnored + result.deduped,
+    deduped: result.deduped,
     violationCount: result.violationCount,
     terminated: result.terminated,
   });

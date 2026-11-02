@@ -64,6 +64,19 @@ export const env = {
   get appExitToleranceMs() {
     return int('APP_EXIT_TOLERANCE_MS', 500, 0);
   },
+  /**
+   * Jendela deduplikasi pelanggaran (ms): event dengan typeCode sama dari
+   * peserta yang sama di dalam jendela ini dianggap SATU kejadian fisik —
+   * hanya yang pertama dicatat. Contoh: transisi split-screen Android
+   * memicu onPause/onStop beruntun sehingga klien mengirim beberapa
+   * APP_BACKGROUND (clientEventId berbeda) dalam sepersekian detik; tanpa
+   * dedup satu aksi terhitung berkali-kali dan bisa auto-terminate siswa.
+   * Dedup juga lintas-request CONCURRENT (kunci advisory per peserta).
+   * 0 = fitur mati.
+   */
+  get violationDedupWindowMs() {
+    return int('VIOLATION_DEDUP_WINDOW_MS', 10_000, 0);
+  },
   get passwordResetTtlMinutes() {
     return int('PASSWORD_RESET_TTL_MINUTES', 60);
   },

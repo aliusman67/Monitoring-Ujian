@@ -499,6 +499,8 @@ screenshotUrl?, metadata? }`.
 
 // respons
 { "recorded": 2,        // 0 bila semua clientEventId sudah pernah tercatat
+  "ignored": 0,         // event dibuang: toleransi APP_BACKGROUND + dedup jendela
+  "deduped": 0,         // bagian `ignored` yang dibuang karena dedup tipe (lihat bawah)
   "violationCount": 3,  // total tersimpan untuk peserta ini
   "terminated": false } // true saat batas maxViolations tercapai → status "terminated"
 ```
@@ -506,6 +508,12 @@ screenshotUrl?, metadata? }`.
 - `clientEventId` unik per peserta (kolom `client_event_id`): kirim ulang event
   yang sama setelah sinkronisasi offline aman — duplikat diabaikan
   (`createMany skipDuplicates`), `recorded` tidak bertambah.
+- **Dedup tipe (jendela `VIOLATION_DEDUP_WINDOW_MS`, default 10 s):** event
+  `typeCode` sama dari peserta sama dalam jendela dianggap SATU kejadian fisik
+  (mis. burst `APP_BACKGROUND` saat transisi split-screen) — hanya yang pertama
+  dicatat, sisanya masuk `deduped`. Berlaku di dalam satu batch maupun lintas
+  request; request **concurrent** diserialisasi per peserta dengan kunci advisory
+  Postgres sehingga tidak mungkin dua duplikat lolos bersamaan. `0` mematikan dedup.
 - `durationMs` dan `screenshotUrl` dilipat ke dalam `metadata` di server;
   `metadata` maksimal 20 kunci, primitif, 2 KB.
 - `occurredAt` dari klien tidak dipercaya: di luar `[awal sesi, sekarang]`
@@ -1400,7 +1408,8 @@ Batch `{ "violations": [ … ] }` (1-50, body ≤ 128 KB); lihat bagian
 ```jsonc
 // respons
 { "recorded": 1,          // duplikat clientEventId => 0, tanpa error
-  "ignored": 0,           // event APP_BACKGROUND di bawah toleransi (tidak dicatat/dihitung)
+  "ignored": 0,           // dibuang: APP_BACKGROUND di bawah toleransi + duplikat dedup jendela
+  "deduped": 0,           // bagian `ignored` karena typeCode sama tercatat dalam VIOLATION_DEDUP_WINDOW_MS
   "violationCount": 3,
   "terminated": true }    // => status peserta "terminated", kirim SSE participant.terminated
 ```

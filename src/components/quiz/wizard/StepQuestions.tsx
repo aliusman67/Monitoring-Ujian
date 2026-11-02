@@ -361,7 +361,13 @@ export function StepQuestions({
 
   function setPoints(index: number, points: number) {
     patchQuestions(
-      selected.map((q, i) => (i === index ? { ...q, points: Math.max(0, points) } : q)),
+      selected.map((q, i) =>
+        // NaN (input terisi karakter tak valid) pertahankan poin lama; 0 dari
+        // field yang dikosongkan dibiarkan tampak agar guru bisa mengetik ulang
+        // — validateStep menolak 0 (< 0,25 minimum server) dengan pesan jelas
+        // sebelum payload dikirim.
+        i === index ? { ...q, points: Number.isFinite(points) ? Math.max(0, points) : q.points } : q,
+      ),
     );
   }
 
@@ -435,7 +441,9 @@ export function StepQuestions({
                     Poin
                     <input
                       type="number"
-                      min={0}
+                      min={0.25}
+                      max={1000}
+                      step={0.25}
                       value={String(q.points)}
                       onChange={(event) => setPoints(index, Number(event.target.value))}
                       className="h-9 w-16 rounded-field border border-line bg-surface px-2 text-[13px] text-ink focus:border-primary focus:outline-none"
