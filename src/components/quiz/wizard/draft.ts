@@ -77,7 +77,13 @@ export function draftToBody(draft: WizardDraft): QuizSaveBody {
     ],
     questions: draft.questions.map((q) => ({
       sourceQuestionId: q.sourceQuestionId,
-      points: q.points,
+      // Jaring pengaman: poin tak hingga/NaN (JSON.stringify -> null) atau di
+      // bawah minimum server dihilangkan agar server memakai poin bank soal
+      // alih-alih menolak seluruh payload dengan 422 generik. Validasi wizard
+      // (validateStep) tetap mencegah nilai aneh lolos sejak di UI.
+      ...(Number.isFinite(q.points) && q.points >= 0.25 && q.points <= 1000
+        ? { points: q.points }
+        : {}),
     })),
   };
 }
