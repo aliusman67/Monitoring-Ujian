@@ -1052,8 +1052,9 @@ PATCH — pemilik/admin; **bentuk body penuh** seperti POST (wizard mengirim
 seluruh state setiap penyimpanan); ditolak `409` bila `ongoing|completed`;
 targets & questions di-replace; bentrok jadwal diverifikasi ulang.
 `200 { "message": "Quiz disimpan" }`.
-DELETE — `draft` tanpa peserta → `204` hard delete; jika sudah terpublish /
-berpeserta → `200 { "message": "Quiz dibatalkan" }` (`cancelled`).
+DELETE — pemilik/admin; `204` hard delete quiz beserta seluruh data turunannya
+(peserta, jawaban, pelanggaran). `completed` hanya boleh dihapus **admin**
+(guru → `403`); `ongoing` selalu ditolak `409` — akhiri quiz dulu.
 
 ### GET/PUT /api/quizzes/{id}/questions — pemilik/admin
 GET: array snapshot soal **beserta opsi + `isCorrect`** (hanya untuk guru;

@@ -33,8 +33,25 @@ export default function RiwayatPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<number | null>(null);
-  const [cancelTarget, setCancelTarget] = useState<QuizListItem | null>(null);
-  const [cancelling, setCancelling] = useState(false);
+  const [deleteTarget, setDeleteTarget] = useState<QuizListItem | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Riwayat berisi quiz completed — hapus hanya untuk admin (API 403 untuk guru).
+    api
+      .get<{ id: number; role: string }>('/api/auth/me')
+      .then((result) => {
+        if (!cancelled) setIsAdminUser(result.data.role === 'admin');
+      })
+      .catch(() => {
+        if (!cancelled) setIsAdminUser(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -83,19 +100,18 @@ export default function RiwayatPage() {
     }
   }
 
-  // API menghapus hanya untuk draft kosong; quiz selesai dibatalkan (arsip tetap ada).
-  async function confirmCancel() {
-    if (!cancelTarget) return;
-    setCancelling(true);
+  async function confirmDelete() {
+    if (!deleteTarget) return;
+    setDeleting(true);
     try {
-      await api.delete(`/api/quizzes/${cancelTarget.id}`);
-      setCancelTarget(null);
+      await api.delete(`/api/quizzes/${deleteTarget.id}`);
+      setDeleteTarget(null);
       await load();
     } catch (err) {
-      setError(err instanceof ApiRequestError ? err.body.message : 'Gagal membatalkan quiz.');
-      setCancelTarget(null);
+      setError(err instanceof ApiRequestError ? err.body.message : 'Gagal menghapus quiz.');
+      setDeleteTarget(null);
     } finally {
-      setCancelling(false);
+      setDeleting(false);
     }
   }
 
@@ -173,14 +189,18 @@ export default function RiwayatPage() {
           >
             CSV
           </button>
-          <span className="text-muted">·</span>
-          <button
-            type="button"
-            className="text-danger hover:underline"
-            onClick={() => setCancelTarget(row)}
-          >
-            Batalkan
-          </button>
+          {isAdminUser ? (
+            <>
+              <span className="text-muted">·</span>
+              <button
+                type="button"
+                className="text-danger hover:underline"
+                onClick={() => setDeleteTarget(row)}
+              >
+                Hapus
+              </button>
+            </>
+          ) : null}
         </div>
       ),
     },
@@ -242,25 +262,26 @@ export default function RiwayatPage() {
       )}
 
       <Modal
-        open={cancelTarget !== null}
-        onClose={() => setCancelTarget(null)}
-        title="Batalkan Quiz"
-        description={cancelTarget?.title}
+        open={deleteTarget !== null}
+        onClose={() => setDeleteTarget(null)}
+        title="Hapus Quiz"
+        description={deleteTarget?.title}
         size="sm"
         footer={
           <>
-            <Button variant="secondary" onClick={() => setCancelTarget(null)}>
+            <Button variant="secondary" onClick={() => setDeleteTarget(null)}>
               Batal
             </Button>
-            <Button variant="danger" onClick={confirmCancel} loading={cancelling}>
-              Batalkan
+            <Button variant="danger" onClick={confirmDelete} loading={deleting}>
+              Hapus
             </Button>
           </>
         }
       >
         <p className="text-[13px] text-ink">
-          Quiz akan dibatalkan dan hilang dari riwayat. Data hasil peserta tetap tersimpan dan dapat
-          dilihat melalui tab Semua di halaman Kelola Quiz.
+          Quiz beserta seluruh data peserta, jawaban, dan hasil akan dihapus permanen dari riwayat
+          dan tidak dapat dikembalikan. Ekspor Excel/CSV terlebih dahulu bila arsipnya masih
+          dibutuhkan.
         </p>
       </Modal>
     </div>

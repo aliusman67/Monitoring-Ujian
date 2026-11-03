@@ -43,6 +43,23 @@ export default function QuizzesPage() {
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
+  const [isAdminUser, setIsAdminUser] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    // Quiz completed hanya bisa dihapus admin (lihat DELETE /api/quizzes/{id}).
+    api
+      .get<{ id: number; role: string }>('/api/auth/me')
+      .then((result) => {
+        if (!cancelled) setIsAdminUser(result.data.role === 'admin');
+      })
+      .catch(() => {
+        if (!cancelled) setIsAdminUser(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -77,9 +94,6 @@ export default function QuizzesPage() {
     void load();
   }, [load]);
 
-  // Quiz non-draft tidak dihapus permanen oleh API — statusnya dibatalkan.
-  const isCancel = deleteTarget !== null && deleteTarget.status !== 'draft';
-
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -108,7 +122,7 @@ export default function QuizzesPage() {
             <Sep />
             <ActionLink label="Edit" onClick={() => router.push(`/quizzes/${row.id}/edit`)} />
             <Sep />
-            <ActionButton danger label="Batalkan" onClick={() => setDeleteTarget(row)} />
+            <ActionButton danger label="Hapus" onClick={() => setDeleteTarget(row)} />
           </>
         );
       case 'draft':
@@ -121,10 +135,24 @@ export default function QuizzesPage() {
         );
       case 'completed':
         return (
-          <ActionLink label="Lihat Hasil" onClick={() => router.push(`/quizzes/${row.id}/results`)} />
+          <>
+            <ActionLink label="Lihat Hasil" onClick={() => router.push(`/quizzes/${row.id}/results`)} />
+            {isAdminUser ? (
+              <>
+                <Sep />
+                <ActionButton danger label="Hapus" onClick={() => setDeleteTarget(row)} />
+              </>
+            ) : null}
+          </>
         );
       default:
-        return <ActionLink label="Detail" onClick={() => router.push(`/quizzes/${row.id}/edit`)} />;
+        return (
+          <>
+            <ActionLink label="Detail" onClick={() => router.push(`/quizzes/${row.id}/edit`)} />
+            <Sep />
+            <ActionButton danger label="Hapus" onClick={() => setDeleteTarget(row)} />
+          </>
+        );
     }
   }
 
@@ -263,7 +291,7 @@ export default function QuizzesPage() {
       <Modal
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
-        title={isCancel ? 'Batalkan Quiz' : 'Hapus Draft'}
+        title="Hapus Quiz"
         description={deleteTarget?.title}
         size="sm"
         footer={
@@ -272,15 +300,14 @@ export default function QuizzesPage() {
               Batal
             </Button>
             <Button variant="danger" onClick={confirmDelete} loading={deleting}>
-              {isCancel ? 'Batalkan' : 'Hapus'}
+              Hapus
             </Button>
           </>
         }
       >
         <p className="text-[13px] text-ink">
-          {isCancel
-            ? 'Quiz terjadwal akan dibatalkan dan tidak lagi tampil untuk peserta. Data yang sudah tercatat tetap tersimpan.'
-            : 'Draf quiz akan dihapus permanen dan tidak dapat dikembalikan.'}
+          Quiz beserta seluruh data peserta, jawaban, dan hasil akan dihapus permanen dan tidak
+          dapat dikembalikan.
         </p>
       </Modal>
     </div>
