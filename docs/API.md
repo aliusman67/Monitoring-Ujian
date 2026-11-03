@@ -245,10 +245,11 @@ berpasangan = literal. Laporan/ekspor (xlsx/csv/pdf) menampilkan teks mentah.
 
 **Gambar soal:** JANGAN kirim base64/data URL di `imageUrl` — selalu unggah
 file dulu ke `/api/uploads/question-image` (browser sebaiknya sudah
-resize ≤1600px + kompres WebP), lalu simpan URL yang dibalaskan. Server
-memvalidasi magic bytes (PNG/JPG/WEBP/GIF), menolak SVG, batas
-`UPLOAD_MAX_BYTES` (default 5 MB), menyimpan ke disk `UPLOAD_DIR`, dan
-membatasi laju 20/IP/5 menit.
+resize ≤1600px + kompres WebP iteratif hingga ≤500 KB), lalu simpan URL yang
+dibalaskan. Server memvalidasi magic bytes (PNG/JPG/WEBP/GIF), menolak SVG,
+batas `UPLOAD_MAX_BYTES` (default **500 KB** — optimasi server; file mentah
+guru boleh sampai ±20 MB karena kompresi terjadi di klien), menyimpan ke
+disk `UPLOAD_DIR`, dan membatasi laju 20/IP/5 menit.
 
 ```jsonc
 // POST /api/questions

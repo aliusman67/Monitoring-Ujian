@@ -9,6 +9,13 @@ export const dynamic = 'force-dynamic';
 /** Batas ukuran multipart request SEBELUM di-buffer (header content-length). */
 const HARD_LIMIT_MULTIPLIER = 1.2;
 
+/** Pesan batas ukuran yang benar untuk KB maupun MB (500 KB ≠ "0 MB"). */
+function limitLabel(bytes: number): string {
+  return bytes >= 1024 * 1024
+    ? `${Math.round(bytes / 1024 / 1024)} MB`
+    : `${Math.round(bytes / 1024)} KB`;
+}
+
 /**
  * POST /api/uploads/question-image - unggah gambar soal (multipart/form-data,
  * field `file`).
@@ -21,7 +28,8 @@ const HARD_LIMIT_MULTIPLIER = 1.2;
  *   1. Browser sudah resize+kompres (lihat QuestionEditor.tsx) — server hanya
  *      memvalidasi, tidak transcode (tanpa dependency sharp).
  *   2. Batas ukuran dua lapis: header content-length lalu byteLength nyata
- *      (`UPLOAD_MAX_BYTES`, default 5 MB).
+ *      (`UPLOAD_MAX_BYTES`, default 500 KB — hasil kompresi browser; foto
+ *      mentah guru boleh jauh lebih besar karena dikecilkan di klien).
  *   3. Tipe gambar dikenali dari magic bytes — bukan dari nama/MIME klien.
  *   4. Disimpan di disk (`UPLOAD_DIR`/questions/<acak>.<ext>) dengan nama
  *      token acak; DB hanya menyimpan URL-nya (<= 500 char).
@@ -37,7 +45,7 @@ export const POST = handle(async (request: Request) => {
   const declared = Number.parseInt(request.headers.get('content-length') ?? '', 10);
   const limit = env.uploadMaxBytes;
   if (Number.isFinite(declared) && declared > limit * HARD_LIMIT_MULTIPLIER) {
-    throw ApiError.payloadTooLarge(`Gambar maksimal ${Math.floor(limit / 1024 / 1024)} MB`);
+    throw ApiError.payloadTooLarge(`Gambar maksimal ${limitLabel(limit)}`);
   }
 
   let form: FormData;
@@ -52,7 +60,7 @@ export const POST = handle(async (request: Request) => {
     throw new ApiError('VALIDATION_ERROR', 'Field "file" (gambar) wajib dikirim');
   }
   if (file.size > limit) {
-    throw ApiError.payloadTooLarge(`Gambar maksimal ${Math.floor(limit / 1024 / 1024)} MB`);
+    throw ApiError.payloadTooLarge(`Gambar maksimal ${limitLabel(limit)}`);
   }
 
   const bytes = new Uint8Array(await file.arrayBuffer());
