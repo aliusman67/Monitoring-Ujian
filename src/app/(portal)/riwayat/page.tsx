@@ -35,23 +35,6 @@ export default function RiwayatPage() {
   const [exportingId, setExportingId] = useState<number | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [isAdminUser, setIsAdminUser] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    // Riwayat berisi quiz completed — hapus hanya untuk admin (API 403 untuk guru).
-    api
-      .get<{ id: number; role: string }>('/api/auth/me')
-      .then((result) => {
-        if (!cancelled) setIsAdminUser(result.data.role === 'admin');
-      })
-      .catch(() => {
-        if (!cancelled) setIsAdminUser(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -189,18 +172,14 @@ export default function RiwayatPage() {
           >
             CSV
           </button>
-          {isAdminUser ? (
-            <>
-              <span className="text-muted">·</span>
-              <button
-                type="button"
-                className="text-danger hover:underline"
-                onClick={() => setDeleteTarget(row)}
-              >
-                Hapus
-              </button>
-            </>
-          ) : null}
+          <span className="text-muted">·</span>
+          <button
+            type="button"
+            className="text-danger hover:underline"
+            onClick={() => setDeleteTarget(row)}
+          >
+            Hapus
+          </button>
         </div>
       ),
     },

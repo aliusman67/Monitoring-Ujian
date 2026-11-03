@@ -43,23 +43,6 @@ export default function QuizzesPage() {
   const [error, setError] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<QuizListItem | null>(null);
   const [deleting, setDeleting] = useState(false);
-  const [isAdminUser, setIsAdminUser] = useState(false);
-
-  useEffect(() => {
-    let cancelled = false;
-    // Quiz completed hanya bisa dihapus admin (lihat DELETE /api/quizzes/{id}).
-    api
-      .get<{ id: number; role: string }>('/api/auth/me')
-      .then((result) => {
-        if (!cancelled) setIsAdminUser(result.data.role === 'admin');
-      })
-      .catch(() => {
-        if (!cancelled) setIsAdminUser(false);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -137,12 +120,8 @@ export default function QuizzesPage() {
         return (
           <>
             <ActionLink label="Lihat Hasil" onClick={() => router.push(`/quizzes/${row.id}/results`)} />
-            {isAdminUser ? (
-              <>
-                <Sep />
-                <ActionButton danger label="Hapus" onClick={() => setDeleteTarget(row)} />
-              </>
-            ) : null}
+            <Sep />
+            <ActionButton danger label="Hapus" onClick={() => setDeleteTarget(row)} />
           </>
         );
       default:

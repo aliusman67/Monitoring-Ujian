@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, noContent, ok, parseBody } from '@/lib/http';
-import { assertOwnerOrAdmin, isAdmin, requireStaff } from '@/lib/auth';
+import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
 import { updateQuizSchema } from '@/lib/validators/quiz';
 import { findScheduleConflicts } from '@/lib/services/quiz-schedule';
 import { writeAudit } from '@/lib/audit';
@@ -161,9 +161,9 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
 
 /**
  * DELETE /api/quizzes/{id} - hapus permanen quiz beserta seluruh data turunannya
- * (peserta, jawaban, pelanggaran). Quiz `completed` hanya boleh dihapus admin
- * (arsip penilaian); quiz `ongoing` selalu ditolak — akhiri dulu dari halaman
- * Pantau agar siswa tidak kehilangan ujian aktif.
+ * (peserta, jawaban, pelanggaran) untuk semua status kecuali `ongoing` —
+ * akhiri dulu dari halaman Pantau agar siswa tidak kehilangan ujian aktif.
+ * Guru hanya boleh menghapus quiz buatannya sendiri; admin bebas.
  */
 export const DELETE = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(request);
@@ -178,9 +178,6 @@ export const DELETE = handle(async (request: Request, context: { params: Promise
 
   if (existing.status === 'ongoing') {
     throw ApiError.conflict('Quiz yang sedang berlangsung tidak dapat dihapus. Akhiri quiz terlebih dahulu.');
-  }
-  if (existing.status === 'completed' && !isAdmin(auth)) {
-    throw ApiError.forbidden('Quiz yang sudah selesai hanya dapat dihapus oleh admin.');
   }
 
   // Urutan wajib: FK Restrict (answers/violations -> participant, quiz).

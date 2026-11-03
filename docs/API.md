@@ -1053,8 +1053,8 @@ seluruh state setiap penyimpanan); ditolak `409` bila `ongoing|completed`;
 targets & questions di-replace; bentrok jadwal diverifikasi ulang.
 `200 { "message": "Quiz disimpan" }`.
 DELETE — pemilik/admin; `204` hard delete quiz beserta seluruh data turunannya
-(peserta, jawaban, pelanggaran). `completed` hanya boleh dihapus **admin**
-(guru → `403`); `ongoing` selalu ditolak `409` — akhiri quiz dulu.
+(peserta, jawaban, pelanggaran) untuk semua status kecuali `ongoing`
+(`409` — akhiri quiz dulu). Guru hanya menghapus quiz buatannya sendiri.
 
 ### GET/PUT /api/quizzes/{id}/questions — pemilik/admin
 GET: array snapshot soal **beserta opsi + `isCorrect`** (hanya untuk guru;
