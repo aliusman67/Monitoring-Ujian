@@ -14,6 +14,7 @@ import { Button } from '@/components/ui/Button';
 import { DataTable, Pagination, type Column } from '@/components/ui/DataTable';
 import { EmptyState } from '@/components/ui/EmptyState';
 import { Input } from '@/components/ui/Field';
+import { Modal } from '@/components/ui/Modal';
 import { Icon } from '@/components/quiz/Icon';
 import { PageHeader } from '@/components/quiz/PageHeader';
 import { durationMinutes, formatDate, formatTime } from '@/components/quiz/format';
@@ -32,6 +33,8 @@ export default function RiwayatPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [exportingId, setExportingId] = useState<number | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<QuizListItem | null>(null);
+  const [cancelling, setCancelling] = useState(false);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -77,6 +80,22 @@ export default function RiwayatPage() {
       setError(err instanceof ApiRequestError ? err.body.message : 'Gagal mengekspor hasil.');
     } finally {
       setExportingId(null);
+    }
+  }
+
+  // API menghapus hanya untuk draft kosong; quiz selesai dibatalkan (arsip tetap ada).
+  async function confirmCancel() {
+    if (!cancelTarget) return;
+    setCancelling(true);
+    try {
+      await api.delete(`/api/quizzes/${cancelTarget.id}`);
+      setCancelTarget(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.body.message : 'Gagal membatalkan quiz.');
+      setCancelTarget(null);
+    } finally {
+      setCancelling(false);
     }
   }
 
@@ -154,6 +173,14 @@ export default function RiwayatPage() {
           >
             CSV
           </button>
+          <span className="text-muted">·</span>
+          <button
+            type="button"
+            className="text-danger hover:underline"
+            onClick={() => setCancelTarget(row)}
+          >
+            Batalkan
+          </button>
         </div>
       ),
     },
@@ -213,6 +240,29 @@ export default function RiwayatPage() {
           <p className="text-xs text-muted">{meta?.total ?? rows.length} quiz selesai</p>
         </div>
       )}
+
+      <Modal
+        open={cancelTarget !== null}
+        onClose={() => setCancelTarget(null)}
+        title="Batalkan Quiz"
+        description={cancelTarget?.title}
+        size="sm"
+        footer={
+          <>
+            <Button variant="secondary" onClick={() => setCancelTarget(null)}>
+              Batal
+            </Button>
+            <Button variant="danger" onClick={confirmCancel} loading={cancelling}>
+              Batalkan
+            </Button>
+          </>
+        }
+      >
+        <p className="text-[13px] text-ink">
+          Quiz akan dibatalkan dan hilang dari riwayat. Data hasil peserta tetap tersimpan dan dapat
+          dilihat melalui tab Semua di halaman Kelola Quiz.
+        </p>
+      </Modal>
     </div>
   );
 }
