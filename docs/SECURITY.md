@@ -31,8 +31,9 @@ body > `SIGNATURE_MAX_BODY_BYTES`. Perbandingan HMAC memakai `timingSafeEqual`.
   bentuk respons — tidak ada mass-assignment: field update di-map satu per satu).
 - ID path divalidasi UUID sebelum Prisma (`assertUuid`) → 404 rapi, bukan 500.
 - Body JSON dibatasi 1 MB (`PAYLOAD_TOO_LARGE`); `violation.metadata` ≤20 kunci/2 KB
-  primitif saja; `screenshotUrl` wajib http/https; batch ≤50/200 item; upload ≤5 MB,
-  ≤5.000 baris; `page` ≤10.000, `perPage` ≤100; `sortBy` allowlist per endpoint.
+  primitif saja; `screenshotUrl` wajib http/https; batch ≤50/200 item; upload gambar
+  soal ≤500 KB (`UPLOAD_MAX_BYTES`, magic-bytes sniff, SVG ditolak), import xlsx ≤5 MB
+  & ≤5.000 baris; `page` ≤10.000, `perPage` ≤100; `sortBy` allowlist per endpoint.
 - Jam perangkat siswa tidak dipercaya: `detectedAt` dipangkas ke jendela sesi
   (masa depan → now, sebelum mulai → awal sesi); deadline & auto-submit dihitung
   dari jam server.

@@ -186,11 +186,13 @@ export const env = {
   // ---------------------------------------------------------------------------
 
   /**
-   * Batas keras ukuran file gambar yang di-unggah (byte), periksa SETELAH
-   * body terbaca. Browser sudah mengompres di sisi klien, jadi 5 MB adalah
-   * plafon longgar untuk file yang lolos kompresi. Default 5 MB.
+   * Batas keras ukuran file gambar yang di-unggah (byte), diperiksa dua lapis
+   * (header content-length lalu byteLength nyata). Default 500 KB — optimasi
+   * server: browser sudah resize ≤1600 px + kompres WebP iteratif hingga hasil
+   * akhir di bawah plafon ini, jadi 500 KB tidak membatasi foto mentah guru
+   * (sampai ±20 MB di klien), hanya hasil akhirnya.
    */
   get uploadMaxBytes() {
-    return int('UPLOAD_MAX_BYTES', 5 * 1024 * 1024);
+    return int('UPLOAD_MAX_BYTES', 500 * 1024);
   },
 };

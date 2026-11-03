@@ -1249,7 +1249,7 @@ Sukses: \`{ "success": true, "data": … , "meta"?: … }\` · Gagal: \`{ "succe
               schema: {
                 type: 'object',
                 required: ['file'],
-                properties: { file: { type: 'string', format: 'binary', description: 'PNG/JPG/WEBP/GIF dikenali dari magic bytes; maks UPLOAD_MAX_BYTES (default 5 MB). Browser sebaiknya sudah resize ≤1600px + kompres WebP q0.85.' } },
+                properties: { file: { type: 'string', format: 'binary', description: 'PNG/JPG/WEBP/GIF dikenali dari magic bytes; maks UPLOAD_MAX_BYTES (default 500 KB). Browser sebaiknya sudah resize ≤1600px + kompres WebP iteratif hingga ≤500 KB.' } },
               },
             },
           },

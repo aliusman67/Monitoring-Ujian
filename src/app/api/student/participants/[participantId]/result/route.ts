@@ -69,13 +69,14 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
           content: true,
           points: true,
           explanation: true,
+          imageUrl: true,
           options: {
-            select: { id: true, optionLabel: true, optionText: true, isCorrect: true },
+            select: { id: true, optionLabel: true, optionText: true, isCorrect: true, imageUrl: true },
             orderBy: { optionLabel: 'asc' },
           },
         },
       },
-      selectedOption: { select: { id: true, optionLabel: true, optionText: true } },
+      selectedOption: { select: { id: true, optionLabel: true, optionText: true, imageUrl: true } },
     },
     orderBy: { position: 'asc' },
   });
@@ -104,8 +105,13 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
       position: answer.position,
       type: answer.quizQuestion.type,
       content: answer.quizQuestion.content,
+      // Gambar soal ikut tampil di tinjauan (bukan kunci — teks soal pun
+      // sudah selalu tampil). Handoff mobile-quiz README §Proteksi: kontrak
+      // ResultItem sebelumnya belum punya imageUrl.
+      imageUrl: answer.quizQuestion.imageUrl,
       points: Number(answer.quizQuestion.points),
       selectedOptionLabel: answer.selectedOption?.optionLabel ?? null,
+      selectedOptionImageUrl: answer.selectedOption?.imageUrl ?? null,
       answerText: answer.answerText,
       // Benar/salah & poin per soal ikut dikunci bersama kunci jawaban: sebelum
       // canReview, siswa hanya melihat soal dan jawabannya sendiri.
@@ -118,6 +124,7 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
               optionLabel: option.optionLabel,
               optionText: option.optionText,
               isCorrect: option.isCorrect,
+              imageUrl: option.imageUrl,
             })),
           }
         : null,

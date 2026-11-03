@@ -32,21 +32,32 @@ interface OptionState {
 /**
  * Strategi gambar soal (menghindari beban server & kegagalan validasi lama
  * akibat data URL base64 di JSON):
- *   1. Sisi browser: resize sisi terpanjang ke 1600 px lalu kompres ke
- *      WebP (fallback JPEG) — foto 3-4 MB biasanya turun menjadi < 300 KB.
+ *   1. Sisi browser: resize + kompres ITERATIF ke WebP (fallback JPEG) sampai
+ *      hasil akhir ≤ 500 KB (plafon server `UPLOAD_MAX_BYTES`) — kualitas
+ *      diturunkan dulu, baru dimensi. Foto mentah guru boleh besar (≤ 20 MB);
+ *      yang dibatasi adalah HASIL kompresi, demi optimasi disk/bandwidth server.
  *   2. Kiriman HANYA ke POST /api/uploads/question-image (multipart) — bukan
  *      lagi ikut di dalam body JSON /api/questions.
  *   3. Server menyimpan ke disk dan mengembalikan URL pendek yang disimpan
  *      ke kolom imageUrl (VarChar(500) cukup longgar).
  */
-const MAX_UPLOAD_BYTES = 5 * 1024 * 1024; // samakan plafon dg server (UPLOAD_MAX_BYTES)
-const IMAGE_MAX_EDGE = 1600;
-const IMAGE_QUALITY = 0.85;
+const MAX_UPLOAD_BYTES = 500 * 1024; // hasil akhir; samakan plafon server (UPLOAD_MAX_BYTES)
+const ORIGINAL_MAX_BYTES = 20 * 1024 * 1024; // file mentah sebelum kompresi
 
-/** Resize + encode ulang di canvas. Mengembalikan Blob yang lebih kecil. */
-async function compressImage(file: File): Promise<Blob> {
-  const bitmap = await createImageBitmap(file);
-  const scale = Math.min(1, IMAGE_MAX_EDGE / Math.max(bitmap.width, bitmap.height));
+/** Tangga kompresi: kualitas turun dulu (tajam tetap), lalu dimensi. */
+const COMPRESSION_LADDER: ReadonlyArray<{ edge: number; quality: number }> = [
+  { edge: 1600, quality: 0.85 },
+  { edge: 1600, quality: 0.7 },
+  { edge: 1280, quality: 0.7 },
+  { edge: 1280, quality: 0.55 },
+  { edge: 1024, quality: 0.55 },
+  { edge: 1024, quality: 0.4 },
+  { edge: 800, quality: 0.4 },
+];
+
+/** Encode bitmap ke canvas pada sisi terpanjang `edge` (WebP, fallback JPEG). */
+async function encodeAtEdge(bitmap: ImageBitmap, edge: number, quality: number): Promise<Blob> {
+  const scale = Math.min(1, edge / Math.max(bitmap.width, bitmap.height));
   const width = Math.max(1, Math.round(bitmap.width * scale));
   const height = Math.max(1, Math.round(bitmap.height * scale));
 
@@ -57,12 +68,9 @@ async function compressImage(file: File): Promise<Blob> {
   if (!ctx) throw new Error('Kanvas tidak tersedia di browser ini');
   ctx.imageSmoothingQuality = 'high';
   ctx.drawImage(bitmap, 0, 0, width, height);
-  bitmap.close?.();
 
   // WebP mempertahankan transparansi PNG; jangan timpa dengan putih dulu.
-  const webp = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, 'image/webp', IMAGE_QUALITY),
-  );
+  const webp = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/webp', quality));
   if (webp) return webp;
 
   // Browser tanpa dukungan WebP: JPEG butuh dasar putih — isi DI BELAKANG
@@ -70,11 +78,33 @@ async function compressImage(file: File): Promise<Blob> {
   ctx.globalCompositeOperation = 'destination-over';
   ctx.fillStyle = '#ffffff';
   ctx.fillRect(0, 0, width, height);
-  const jpeg = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob(resolve, 'image/jpeg', IMAGE_QUALITY),
-  );
+  const jpeg = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', quality));
   if (!jpeg) throw new Error('Gagal mengompres gambar');
   return jpeg;
+}
+
+/**
+ * Kompres hingga ≤ MAX_UPLOAD_BYTES. Melempar Error bila anak tangga terakhir
+ * pun masih di atas plafon (gambar sangat besar/ramai detail) — pemanggil
+ * menampilkan pesan yang jelas, bukan mengirim file yang pasti ditolak 413.
+ */
+async function compressImage(file: File): Promise<Blob> {
+  const bitmap = await createImageBitmap(file);
+  try {
+    let smallest: Blob | null = null;
+    for (const { edge, quality } of COMPRESSION_LADDER) {
+      const blob = await encodeAtEdge(bitmap, edge, quality);
+      if (!smallest || blob.size < smallest.size) smallest = blob;
+      if (blob.size <= MAX_UPLOAD_BYTES) return blob;
+    }
+    throw new Error(
+      `Gambar masih ${Math.round((smallest?.size ?? 0) / 1024)} KB setelah kompresi maksimal (batas ${Math.round(
+        MAX_UPLOAD_BYTES / 1024,
+      )} KB). Pilih gambar dengan dimensi atau detail lebih kecil.`,
+    );
+  } finally {
+    bitmap.close?.();
+  }
 }
 
 export interface QuestionEditorProps {
@@ -403,8 +433,8 @@ export function QuestionEditor({
       setImageNotice('Format harus PNG atau JPG.');
       return;
     }
-    if (file.size > MAX_UPLOAD_BYTES) {
-      setImageNotice('Ukuran gambar maksimal 5 MB sebelum kompresi.');
+    if (file.size > ORIGINAL_MAX_BYTES) {
+      setImageNotice('Ukuran file mentah maksimal 20 MB. Hasil akhir tetap dikompres ke maks. 500 KB.');
       return;
     }
 
@@ -412,8 +442,9 @@ export function QuestionEditor({
     try {
       let payload: Blob = await compressImage(file);
       // Hasil kompresi justru lebih besar (gambar kecil yang sudah optimum)?
-      // Kirim aslinya — server tetap memvalidasi magic bytes.
-      if (payload.size >= file.size) payload = file;
+      // Kirim aslinya HANYA bila tetap di bawah plafon server — server menolak
+      // apa pun di atas UPLOAD_MAX_BYTES (500 KB), sekecil apa pun selisihnya.
+      if (payload.size >= file.size && file.size <= MAX_UPLOAD_BYTES) payload = file;
 
       const ext = payload.type === 'image/jpeg' ? 'jpg' : 'webp';
       const form = new FormData();
@@ -637,7 +668,7 @@ export function QuestionEditor({
               <Icon name="image-plus" size={20} />
               <span className="flex flex-col items-start text-left leading-normal">
                 <span className="text-[13px] font-semibold text-ink">Tambahkan gambar (opsional)</span>
-                <span className="text-xs text-muted">PNG atau JPG · Maks. 5 MB · otomatis dikecilkan &amp; dikompres</span>
+                <span className="text-xs text-muted">PNG atau JPG · hasil akhir maks. 500 KB · otomatis dikecilkan &amp; dikompres</span>
               </span>
             </button>
           )}

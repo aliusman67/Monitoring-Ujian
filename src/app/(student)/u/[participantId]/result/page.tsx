@@ -14,6 +14,8 @@ interface ResultItem {
   position: number;
   type: string;
   content: string;
+  /** Gambar soal (upload guru ≤500 KB); sinkron dengan kontrak aplikasi mobile. */
+  imageUrl?: string | null;
   points: number;
   selectedOptionLabel: string | null;
   answerText: string | null;
@@ -21,7 +23,7 @@ interface ResultItem {
   pointsAwarded: number | null;
   review: {
     explanation: string | null;
-    options: Array<{ optionLabel: string; optionText: string; isCorrect: boolean }>;
+    options: Array<{ optionLabel: string; optionText: string; isCorrect: boolean; imageUrl?: string | null }>;
   } | null;
 }
 
@@ -104,6 +106,15 @@ export default function StudentResultPage() {
                 </Badge>
               </div>
               <RichText text={item.content} />
+              {item.imageUrl ? (
+                // eslint-disable-next-line @next/next/no-img-element
+                <img
+                  src={item.imageUrl}
+                  alt={`Gambar soal ${item.position}`}
+                  loading="lazy"
+                  className="max-h-80 w-full rounded-field border border-line bg-surface-soft object-contain"
+                />
+              ) : null}
               {item.type === 'multiple_choice' ? (
                 <div className="flex flex-col gap-1.5">
                   {item.review?.options.map((option) => (
@@ -120,6 +131,15 @@ export default function StudentResultPage() {
                       <strong className="mr-1">{option.optionLabel}.</strong>
                       {option.optionText}
                       {option.optionLabel === item.selectedOptionLabel ? ' (jawaban Anda)' : ''}
+                      {option.imageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          src={option.imageUrl}
+                          alt={`Gambar opsi ${option.optionLabel}`}
+                          loading="lazy"
+                          className="mt-1.5 max-h-40 rounded-field border border-line bg-surface-soft object-contain"
+                        />
+                      ) : null}
                     </div>
                   ))}
                 </div>
