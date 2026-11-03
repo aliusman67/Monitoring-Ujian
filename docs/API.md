@@ -40,13 +40,15 @@ dan tidak bisa diulang (replay). Auth menjawab *siapa* pengirim; signature
 menjawab *apakah request ini utuh, baru, dan benar-benar dikirim aplikasi yang
 sah*.
 
-> **Status implementasi saat ini:** mekanisme lengkapnya sudah ada dan teruji
-> (`src/lib/signature.ts`, helper klien `src/lib/signature-client.ts`,
-> `scripts/verify-signature.ts`, mode env aktif), **tetapi belum ada route yang
-> memanggil `assertSignedRequest`** — jadi belum ada endpoint yang benar-benar
-> menegakkannya. Klien mobile sebaiknya sudah mengirim header signature dari
-> sekarang (mode `off/warn` mengabaikannya tanpa menolak) agar siap saat
-> penegakan diaktifkan dengan `SIGNATURE_ENFORCE=jwt`.
+> **Status implementasi (update 2026-11-03):** penegakan kini **aktif** —
+> `requireAuth()` (`src/lib/auth.ts`) memanggil `assertSignedRequest` untuk
+> SETIAP endpoint terautentikasi; mode menentukan siapa yang wajib tanda tangan
+> (lihat tabel). Sebelumnya `SIGNATURE_ENFORCE` adalah kode mati (tidak ada
+> route pemanggil). Aplikasi mobile juga sudah mengirim signature:
+> `mobile-quiz/src/lib/signature.ts` (pure JS, kanonik `v1` identik —
+> terverifikasi silang vs `node:crypto` dan vs server live) dikirim bila build
+> menyetel `EXPO_PUBLIC_SIGNATURE_SECRET`. Portal web (jalur cookie) tidak
+> mengirim signature dan memang dibebaskan oleh mode `jwt`.
 
 Dikonfigurasi lewat environment (lihat `.env.example` / `README.md`):
 

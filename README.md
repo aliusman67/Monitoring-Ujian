@@ -220,8 +220,8 @@ keduanya berkomentar lengkap. Yang paling penting:
 | `PRISMA_CONNECTION_LIMIT` | `30` | Ukuran pool per instance API |
 | `JWT_ACCESS_SECRET`, `JWT_REFRESH_SECRET` | placeholder | **Wajib diganti di produksi**: `openssl rand -base64 48` |
 | `REDIS_URL` | kosong | Kosong/tidak diset → compose otomatis pakai `redis://redis:6379`; tanpa Docker → in-memory. Isi eksplisit hanya untuk Redis eksternal |
-| `SIGNATURE_ENFORCE` | `off` | `off|warn|jwt|all` — penegakan tanda tangan HMAC (lihat docs/API.md) |
-| `API_SIGNATURE_SECRET` | kosong | Wajib diisi bila `SIGNATURE_ENFORCE != off` |
+| `SIGNATURE_ENFORCE` | `off` | `off\|warn\|jwt\|all` — penegakan HMAC AKTIF di `requireAuth()`; mobile mengirim signature (`EXPO_PUBLIC_SIGNATURE_SECRET` di app) — lihat docs/API.md |
+| `API_SIGNATURE_SECRET` | kosong | Wajib diisi bila `SIGNATURE_ENFORCE != off`; nilai SAMA dengan `EXPO_PUBLIC_SIGNATURE_SECRET` aplikasi mobile |
 | `CORS_ORIGIN` | `*` | Set domain frontend asli di produksi |
 | `TRUST_PROXY` | `true` | Set `false` bila API terpapar langsung tanpa reverse proxy |
 | `DEBUG_MODE` | dev `true` / prod `false` | Logging Prisma longgar & tautan reset dicetak ke log. Di `NODE_ENV=production` SELALU dipaksa mati oleh kode |

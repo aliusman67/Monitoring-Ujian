@@ -2,6 +2,7 @@ import { prisma } from './prisma';
 import { ApiError } from './http';
 import { verifyAccessToken } from './jwt';
 import { assertCsrf, resolveSession, type SessionUser } from './session';
+import { assertSignedRequest } from './signature';
 import { RoleName, STAFF_ROLES } from './roles';
 import { touchStudentAuthSession } from './services/student-session';
 
@@ -139,6 +140,11 @@ export async function getAuth(request: Request): Promise<AuthContext | null> {
 export async function requireAuth(request: Request): Promise<AuthContext> {
   const auth = await getAuth(request);
   if (!auth) throw ApiError.unauthorized();
+  // Penegakan tanda tangan HMAC terpusat di sini (sebelumnya assertSignedRequest
+  // tidak pernah dipanggil = SIGNATURE_ENFORCE kode mati). Mode `off` = no-op;
+  // `warn` mencatat tanpa menolak; `jwt` mewajibkan HANYA jalur Bearer (mobile/
+  // API) — jalur cookie web dibebaskan; `all` mewajibkan keduanya.
+  await assertSignedRequest(request, auth);
   return auth;
 }
 
