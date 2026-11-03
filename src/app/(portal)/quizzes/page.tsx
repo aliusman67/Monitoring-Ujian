@@ -77,6 +77,9 @@ export default function QuizzesPage() {
     void load();
   }, [load]);
 
+  // Quiz non-draft tidak dihapus permanen oleh API — statusnya dibatalkan.
+  const isCancel = deleteTarget !== null && deleteTarget.status !== 'draft';
+
   async function confirmDelete() {
     if (!deleteTarget) return;
     setDeleting(true);
@@ -104,6 +107,8 @@ export default function QuizzesPage() {
             <ActionLink label="Detail" onClick={() => router.push(`/quizzes/${row.id}/waiting-room`)} />
             <Sep />
             <ActionLink label="Edit" onClick={() => router.push(`/quizzes/${row.id}/edit`)} />
+            <Sep />
+            <ActionButton danger label="Batalkan" onClick={() => setDeleteTarget(row)} />
           </>
         );
       case 'draft':
@@ -111,13 +116,7 @@ export default function QuizzesPage() {
           <>
             <ActionLink label="Lanjutkan" onClick={() => router.push(`/quizzes/${row.id}/edit`)} />
             <Sep />
-            <button
-              type="button"
-              className="text-xs font-semibold text-danger hover:underline"
-              onClick={() => setDeleteTarget(row)}
-            >
-              Hapus
-            </button>
+            <ActionButton danger label="Hapus" onClick={() => setDeleteTarget(row)} />
           </>
         );
       case 'completed':
@@ -264,7 +263,7 @@ export default function QuizzesPage() {
       <Modal
         open={deleteTarget !== null}
         onClose={() => setDeleteTarget(null)}
-        title="Hapus Draft"
+        title={isCancel ? 'Batalkan Quiz' : 'Hapus Draft'}
         description={deleteTarget?.title}
         size="sm"
         footer={
@@ -273,13 +272,15 @@ export default function QuizzesPage() {
               Batal
             </Button>
             <Button variant="danger" onClick={confirmDelete} loading={deleting}>
-              Hapus
+              {isCancel ? 'Batalkan' : 'Hapus'}
             </Button>
           </>
         }
       >
         <p className="text-[13px] text-ink">
-          Draf quiz akan dihapus permanen dan tidak dapat dikembalikan.
+          {isCancel
+            ? 'Quiz terjadwal akan dibatalkan dan tidak lagi tampil untuk peserta. Data yang sudah tercatat tetap tersimpan.'
+            : 'Draf quiz akan dihapus permanen dan tidak dapat dikembalikan.'}
         </p>
       </Modal>
     </div>
@@ -289,6 +290,29 @@ export default function QuizzesPage() {
 function ActionLink({ label, onClick }: { label: string; onClick: () => void }) {
   return (
     <button type="button" onClick={onClick} className="text-xs font-semibold text-primary hover:underline">
+      {label}
+    </button>
+  );
+}
+
+function ActionButton({
+  label,
+  onClick,
+  danger = false,
+}: {
+  label: string;
+  onClick: () => void;
+  danger?: boolean;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        'text-xs font-semibold hover:underline',
+        danger ? 'text-danger' : 'text-primary',
+      )}
+    >
       {label}
     </button>
   );
