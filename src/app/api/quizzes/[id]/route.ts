@@ -1,6 +1,6 @@
 import { prisma } from '@/lib/prisma';
 import { ApiError, assertId, handle, noContent, ok, parseBody } from '@/lib/http';
-import { assertOwnerOrAdmin, requireStaff } from '@/lib/auth';
+import { assertOwnerOrAdmin, isAdmin, requireStaff } from '@/lib/auth';
 import { updateQuizSchema } from '@/lib/validators/quiz';
 import { findScheduleConflicts } from '@/lib/services/quiz-schedule';
 import { writeAudit } from '@/lib/audit';
@@ -160,8 +160,10 @@ export const PATCH = handle(async (request: Request, context: { params: Promise<
 });
 
 /**
- * DELETE /api/quizzes/{id} - draft tanpa peserta dihapus permanen; quiz yang
- * sudah terpublish hanya bisa dibatalkan (data ujian permanen).
+ * DELETE /api/quizzes/{id} - hapus permanen quiz beserta seluruh data turunannya
+ * (peserta, jawaban, pelanggaran). Quiz `completed` hanya boleh dihapus admin
+ * (arsip penilaian); quiz `ongoing` selalu ditolak — akhiri dulu dari halaman
+ * Pantau agar siswa tidak kehilangan ujian aktif.
  */
 export const DELETE = handle(async (request: Request, context: { params: Promise<{ id: string }> }) => {
   const auth = await requireStaff(request);
@@ -170,23 +172,26 @@ export const DELETE = handle(async (request: Request, context: { params: Promise
 
   const existing = await prisma.quiz.findUniqueOrThrow({
     where: { id: quizId },
-    select: { id: true, status: true, createdBy: true, _count: { select: { participants: true } } },
+    select: { id: true, status: true, createdBy: true },
   });
   assertOwnerOrAdmin(auth, existing.createdBy);
 
-  if (existing._count.participants > 0 || existing.status !== 'draft') {
-    await prisma.quiz.update({ where: { id: quizId }, data: { status: 'cancelled' } });
-    writeAudit({
-      actorId: auth.user.id,
-      action: 'quiz.cancel',
-      entityType: 'quiz',
-      entityId: quizId,
-      request,
-    });
-    return ok({ message: 'Quiz dibatalkan' });
+  if (existing.status === 'ongoing') {
+    throw ApiError.conflict('Quiz yang sedang berlangsung tidak dapat dihapus. Akhiri quiz terlebih dahulu.');
+  }
+  if (existing.status === 'completed' && !isAdmin(auth)) {
+    throw ApiError.forbidden('Quiz yang sudah selesai hanya dapat dihapus oleh admin.');
   }
 
-  await prisma.quiz.delete({ where: { id: quizId } });
+  // Urutan wajib: FK Restrict (answers/violations -> participant, quiz).
+  // QuizTarget & QuizQuestion ikut terhapus via cascade DB.
+  await prisma.$transaction(async (tx) => {
+    await tx.violation.deleteMany({ where: { quizId } });
+    await tx.quizAnswer.deleteMany({ where: { participant: { quizId } } });
+    await tx.quizParticipant.deleteMany({ where: { quizId } });
+    await tx.quiz.delete({ where: { id: quizId } });
+  });
+
   writeAudit({
     actorId: auth.user.id,
     action: 'quiz.delete',
