@@ -124,6 +124,16 @@ export async function resolveSession(): Promise<ResolvedSession | null> {
   if (!session || session.revokedAt || session.expiresAt <= new Date()) return null;
   if (session.user.status !== 'active') return null;
 
+  // Jalur cookie = aplikasi web. Siswa tidak dilayani di web (login mereka
+  // hanya lewat POST /api/auth/token pada aplikasi mobile), jadi sesi cookie
+  // siswa dicabut di tempat — yang sudah terlanjur masuk tidak bisa lanjut.
+  if (session.user.role.name === RoleName.STUDENT) {
+    await prisma.session
+      .update({ where: { id: session.id }, data: { revokedAt: new Date() } })
+      .catch(() => undefined);
+    return null;
+  }
+
   // Idle timeout: session menganggur terlalu lama dianggap mati.
   const idleLimitMs = env.sessionIdleTimeoutMinutes * 60 * 1000;
   if (Date.now() - session.lastActivityAt.getTime() > idleLimitMs) {

@@ -408,3 +408,9 @@ Checklist lengkap: `docs/SECURITY.md`.
 - `docs/SECURITY.md` — postur keamanan, hasil audit, checklist produksi
 - `docs/PERFORMANCE.md` — kapasitas, titik panas & mitigasi, runbook hari ujian
 - `docs/ERD.md` — diagram relasi dan alasan desain basis data
+- `docs/CHANGELOG-MAIN.md` — changelog semua update sejak awal proyek yang
+  SUDAH masuk branch `main` (rilis), web & mobile siswa (`mobile-quiz`)
+- `docs/CHANGELOG-DEVELOPMENT.md` — changelog update di branch `development`
+  yang BELUM di-merge ke `main`, web & mobile, plus sorotan terkini
+- `docs/QUIZ-DELETE.md` — perilaku final & riwayat perubahan fitur hapus quiz
+  (hard delete ber-cascade untuk guru pemilik, blokir quiz `ongoing`)

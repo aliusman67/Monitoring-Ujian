@@ -2,27 +2,27 @@ import { prisma } from '@/lib/prisma';
 import { ApiError, clientIp, handle, ok, parseBody, userAgent } from '@/lib/http';
 import { verifyPassword } from '@/lib/crypto';
 import { loginSchema } from '@/lib/validators/auth';
-import { createSession, resolveSession } from '@/lib/session';
+import { createSession } from '@/lib/session';
 import { rateLimit, rateLimitIp, resetRateLimit } from '@/lib/rate-limit';
 import { writeAudit } from '@/lib/audit';
 import { RoleName } from '@/lib/roles';
-import {
-  assertNoOtherActiveSession,
-  supersedeOtherSessions,
-  withStudentLoginLock,
-} from '@/lib/services/student-session';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * POST /api/auth/login - jalur session (aplikasi web).
+ * POST /api/auth/login - jalur session (aplikasi web) — ADMIN/GURU SAJA.
  *
  * Menerima `identifier` berupa username ATAU NIP guru (kolom `guru.nip`).
  * Login lewat email belum dibutuhkan, jadi email tidak dipakai sebagai
  * identitas. Menyetel cookie httpOnly
  * `exam_session` dan mengembalikan `csrfToken` yang harus dikirim balik lewat
- * header `x-csrf-token` pada setiap request yang mengubah data. Klien mobile
- * memakai POST /api/auth/token.
+ * header `x-csrf-token` pada setiap request yang mengubah data.
+ *
+ * Siswa TIDAK dilayani di sini: login siswa ditolak 403 dengan pesan agar
+ * memakai aplikasi mobile (jalur POST /api/auth/token). Penolakan terjadi
+ * SETELAH verifikasi password supaya pesan ini tidak membocorkan akun siswa
+ * mana yang terdaftar kepada penyerang tanpa kredensial. Sesi cookie siswa
+ * yang sudah ada ikut dicabut di resolveSession (lihat lib/session.ts).
  */
 export const POST = handle(async (request: Request) => {
   const body = await parseBody(request, loginSchema);
@@ -80,38 +80,27 @@ export const POST = handle(async (request: Request) => {
     throw ApiError.forbidden('Akun Anda telah dinonaktifkan. Hubungi administrator');
   }
 
-  const openSession = () =>
-    createSession({
-      userId: user.id,
-      userAgent: userAgent(request),
-      ipAddress: ip,
+  // Siswa hanya bisa login lewat aplikasi mobile (POST /api/auth/token).
+  // Ditempatkan setelah verifikasi password — lihat doc comment endpoint.
+  if (user.role.name === RoleName.STUDENT) {
+    writeAudit({
+      actorId: user.id,
+      action: 'auth.login_web_blocked',
+      entityType: 'user',
+      entityId: user.id,
+      metadata: { strategy: 'session' },
+      request,
     });
+    throw ApiError.forbidden(
+      'Login siswa tidak tersedia di aplikasi web. Gunakan aplikasi mobile Quizkan.',
+    );
+  }
 
-  // Siswa: satu sesi aktif (lihat services/student-session). Guru/admin tetap.
-  const session =
-    user.role.name === RoleName.STUDENT
-      ? await withStudentLoginLock(user.id, async (tx) => {
-          // Cookie session milik akun yang sama di browser ini = perangkat sama.
-          const current = await resolveSession().catch(() => null);
-          const cookieSessionId = current?.user.id === user.id ? current.sessionId : undefined;
-          try {
-            await assertNoOtherActiveSession(tx, user.id, { cookieSessionId });
-          } catch (error) {
-            writeAudit({
-              actorId: user.id,
-              action: 'auth.login_session_active',
-              entityType: 'user',
-              entityId: user.id,
-              metadata: { strategy: 'session' },
-              request,
-            });
-            throw error;
-          }
-          const created = await openSession();
-          await supersedeOtherSessions(tx, user.id, { cookieSessionId: created.sessionId });
-          return created;
-        })
-      : await openSession();
+  const session = await createSession({
+    userId: user.id,
+    userAgent: userAgent(request),
+    ipAddress: ip,
+  });
 
   await prisma.user.update({ where: { id: user.id }, data: { lastLoginAt: new Date() } });
 
