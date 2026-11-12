@@ -177,6 +177,9 @@ export default function LoginPage() {
             <Link href="/forgot-password" className="text-center text-[13px] text-primary hover:underline">
               Lupa password? Reset di sini
             </Link>
+            <p className="text-center text-[13px] text-muted">
+              Siswa masuk melalui aplikasi mobile Quizkan, bukan lewat web.
+            </p>
           </form>
         )}
       </section>

@@ -101,7 +101,7 @@ Bantu klien memakai `src/lib/signature-client.ts` (`signedFetch` / `buildSignatu
 
 | Method | Endpoint | Akses | Keterangan |
 |---|---|---|---|
-| POST | `/api/auth/login` | PUBLIK | Login jalur web. Menyetel cookie session, membalas `csrfToken`. |
+| POST | `/api/auth/login` | PUBLIK | Login jalur web — **admin/guru saja**; siswa ditolak `403` (login siswa hanya via `/api/auth/token`). Menyetel cookie session, membalas `csrfToken`. |
 | POST | `/api/auth/token` | PUBLIK | Login jalur mobile/API. Membalas access + refresh token. |
 | POST | `/api/auth/refresh` | PUBLIK | Tukar refresh token (rotasi, deteksi penggunaan ulang). |
 | POST | `/api/auth/logout` | SEMUA | Keluar. Body opsional `{ refreshToken, allDevices }`. |
@@ -125,8 +125,10 @@ jadi email tidak diterima sebagai identifier.
 
 ### Satu sesi aktif per siswa
 
-Berlaku **hanya untuk role siswa**, pada kedua jalur login (`/api/auth/login`
-dan `/api/auth/token`). Guru dan admin tidak berubah.
+Berlaku **hanya untuk role siswa**, pada jalur login yang tersedia bagi siswa:
+`/api/auth/token` (mobile). Login web (`/api/auth/login`) tidak melayani siswa
+— ditolak `403` — dan sesi cookie web siswa yang masih hidup dicabut otomatis
+oleh `resolveSession`. Guru dan admin tidak berubah.
 
 - **Sesi aktif** = sesi cookie (`sessions`) atau refresh token (`auth_sessions`)
   yang belum dicabut/kedaluwarsa **dan** punya aktivitas dalam
@@ -148,8 +150,8 @@ dan `/api/auth/token`). Guru dan admin tidak berubah.
       "lastActiveAt": "2026-10-06T02:12:00.000Z" } } }
   ```
   Pengecualian (dianggap perangkat yang sama): login mobile dengan `deviceId`
-  yang sama dengan sesi aktif, atau login web dari browser yang masih membawa
-  cookie session akun tersebut (mis. login ulang setelah ganti password wajib).
+  yang sama dengan sesi aktif. (Pengecualian cookie web tidak berlaku lagi
+  karena siswa tidak login lewat web.)
 - **Login berhasil mencabut semua sesi siswa yang lain.** Access token dari
   sesi yang dicabut langsung ditolak `401` (cache validitas ≤ 30 dtk per
   instance). Refresh token-nya dibalas
