@@ -7,10 +7,75 @@ import {
   dedupFirstPerType,
   dropRecentTypes,
   effectiveOccurredAt,
+  planAppExits,
+  type AppExitRow,
 } from '@/lib/violation-dedup';
 
 const T0 = Date.parse('2026-11-14T08:00:00.000Z');
 const at = (offsetMs: number) => new Date(T0 + offsetMs);
+
+const WINDOW = 10_000;
+type Exit = { typeCode: string; clientEventId: string; occurredAt: Date; durationMs?: number };
+const exit = (id: string, offsetMs: number, durationMs?: number): Exit => ({
+  typeCode: APP_BACKGROUND,
+  clientEventId: id,
+  occurredAt: at(offsetMs),
+  durationMs,
+});
+const row = (id: bigint, offsetMs: number, durationMs: number | null): AppExitRow => ({
+  id,
+  occurredAt: at(offsetMs),
+  durationMs,
+});
+const plan = (items: Exit[], existing: AppExitRow[] = []) =>
+  planAppExits(items, existing, WINDOW, (item) => item.occurredAt);
+const ids = (items: Exit[]) => items.map((item) => item.clientEventId);
+
+describe('planAppExits — jendela berbasis occurredAt (C1)', () => {
+  it('batch offline: keluar berjauhan (1 jam) tercatat semua, bukan hanya yang pertama', () => {
+    const result = plan([exit('a', 0, 120_000), exit('b', 3_600_000, 90_000), exit('c', 7_200_000, 60_000)]);
+    assert.deepEqual(ids(result.create), ['a', 'b', 'c']);
+    assert.equal(result.inWindow, 0);
+  });
+
+  it('kejadian tepat 10 dtk setelah jangkar menjadi pelanggaran baru', () => {
+    const result = plan([exit('a', 0, 600), exit('b', WINDOW, 600)]);
+    assert.deepEqual(ids(result.create), ['a', 'b']);
+  });
+
+  it('kejadian dalam jendela jangkar tidak menambah pelanggaran', () => {
+    const result = plan([exit('a', 0, 600), exit('b', 2_000, 60_000)]);
+    assert.deepEqual(ids(result.create), ['a']);
+    assert.equal(result.inWindow, 1);
+  });
+
+  it('jangkar lintas-request diambil dari baris DB berdasarkan occurredAt', () => {
+    const result = plan([exit('b', 3_000, 60_000), exit('c', 15_000, 700)], [row(1n, 0, 600)]);
+    assert.deepEqual(ids(result.create), ['c']);
+    assert.equal(result.inWindow, 1);
+  });
+
+  it('kejadian yang lebih tua dari jangkar tidak dianggap duplikat', () => {
+    const result = plan([exit('old', -5_000, 3_000)], [row(1n, 0, 600)]);
+    assert.deepEqual(ids(result.create), ['old']);
+  });
+
+  it('kirim ulang item yang sudah tercatat tidak menambah pelanggaran', () => {
+    const result = plan([exit('a', 0, 600)], [row(1n, 0, 600)]);
+    assert.deepEqual(result.create, []);
+  });
+
+  it('urutan batch tidak memengaruhi hasil; urutan asli dipertahankan', () => {
+    const result = plan([exit('late', 20_000, 600), exit('early', 0, 600), exit('mid', 5_000, 600)]);
+    assert.deepEqual(ids(result.create), ['late', 'early']);
+    assert.equal(result.inWindow, 1);
+  });
+
+  it('jendela 0 (dedup dimatikan) mencatat semua', () => {
+    const result = planAppExits([exit('a', 0, 600), exit('b', 1, 600)], [], 0, (item) => item.occurredAt);
+    assert.equal(result.create.length, 2);
+  });
+});
 
 describe('applyAppExitTolerance', () => {
   it('APP_BACKGROUND < toleransi diabaikan, >= toleransi dihitung (500 ms)', () => {

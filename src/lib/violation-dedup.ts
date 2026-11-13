@@ -56,6 +56,62 @@ export function dropRecentTypes<T extends ViolationInput>(
   return { toRecord, dupes: items.length - toRecord.length };
 }
 
+/** Baris APP_BACKGROUND yang sudah tercatat — calon jangkar jendela dedup. */
+export interface AppExitRow {
+  id: bigint;
+  occurredAt: Date;
+  durationMs: number | null;
+}
+
+export interface AppExitPlan<T> {
+  /** Item yang menjadi pelanggaran baru (jangkar baru). */
+  create: T[];
+  /** Item yang jatuh di jendela jangkar (tidak menambah violationCount). */
+  inWindow: number;
+}
+
+/**
+ * Jendela dedup APP_BACKGROUND berbasis `occurredAt` KEJADIAN (bukan jam
+ * request diterima) — aturan yang sama dengan klien mobile (recordDedup.ts):
+ * kejadian yang occurredAt-nya dalam `windowMs` SETELAH sebuah jangkar
+ * (pelanggaran tercatat) dianggap satu aksi dengan jangkar itu. Kejadian di
+ * luar jendela menjadi jangkar baru — termasuk antara item dalam satu batch,
+ * sehingga antrean offline berisi beberapa kali keluar berjauhan tidak lagi
+ * diciutkan menjadi satu. Kejadian yang lebih tua dari jangkar tidak pernah
+ * dianggap duplikat.
+ *
+ * `occurredAtOf` harus mengembalikan occurredAt EFEKTIF (setelah clamp) yang
+ * juga dipakai saat baris disimpan, agar jangkar baru konsisten dengan DB.
+ */
+export function planAppExits<T extends ViolationInput>(
+  items: T[],
+  existing: AppExitRow[],
+  windowMs: number,
+  occurredAtOf: (item: T) => Date,
+): AppExitPlan<T> {
+  if (windowMs <= 0) return { create: [...items], inWindow: 0 };
+
+  const anchors = existing.map((row) => row.occurredAt.getTime());
+  const ordered = items
+    .map((item, index) => ({ item, index, start: occurredAtOf(item).getTime() }))
+    .sort((a, b) => a.start - b.start || a.index - b.index);
+
+  const created: { item: T; index: number }[] = [];
+  let inWindow = 0;
+  for (const entry of ordered) {
+    const anchored = anchors.some((anchor) => entry.start >= anchor && entry.start - anchor < windowMs);
+    if (anchored) {
+      inWindow += 1;
+      continue;
+    }
+    anchors.push(entry.start);
+    created.push(entry);
+  }
+  // Urutan asli batch dipertahankan untuk baris yang disimpan.
+  created.sort((a, b) => a.index - b.index);
+  return { create: created.map((entry) => entry.item), inWindow };
+}
+
 /** occurredAt klien dipakai hanya bila berada di rentang sesi; selain itu jam server. */
 export function effectiveOccurredAt(occurredAt: Date | undefined, earliest: Date, now: Date): Date {
   return occurredAt && occurredAt > earliest && occurredAt <= now ? occurredAt : now;
