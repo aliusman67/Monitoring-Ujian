@@ -74,6 +74,60 @@ describe('planAppExits — jendela berbasis occurredAt (C1)', () => {
   it('jendela 0 (dedup dimatikan) mencatat semua', () => {
     const result = planAppExits([exit('a', 0, 600), exit('b', 1, 600)], [], 0, (item) => item.occurredAt);
     assert.equal(result.create.length, 2);
+    assert.deepEqual(result.update, []);
+  });
+});
+
+describe('planAppExits — durasi digabung (C1)', () => {
+  it('skenario C1 dalam satu batch: 0,6 dtk lalu 60 dtk → satu pelanggaran, durasi rentang penuh', () => {
+    const result = plan([exit('a', 0, 600), exit('b', 2_000, 60_000)]);
+    assert.equal(result.create.length, 1);
+    assert.equal(result.create[0]!.clientEventId, 'a');
+    assert.equal(result.create[0]!.durationMs, 62_000);
+    assert.deepEqual(result.update, []);
+  });
+
+  it('skenario C1 lintas-request: baris jangkar diperpanjang, tanpa pelanggaran baru', () => {
+    const result = plan([exit('b', 3_000, 60_000)], [row(1n, 0, 600)]);
+    assert.deepEqual(result.create, []);
+    assert.deepEqual(result.update, [{ id: 1n, durationMs: 63_000 }]);
+    assert.equal(result.inWindow, 1);
+  });
+
+  it('retry setelah penggabungan tidak menambah durasi maupun pelanggaran', () => {
+    // Keadaan DB setelah request pertama: jangkar sudah 63 dtk.
+    const retry = plan([exit('a', 0, 600), exit('b', 3_000, 60_000)], [row(1n, 0, 63_000)]);
+    assert.deepEqual(retry.create, []);
+    assert.deepEqual(retry.update, []);
+  });
+
+  it('item yang dikirim dua kali dalam batch yang sama tidak menggandakan durasi', () => {
+    const result = plan([exit('a', 0, 600), exit('b', 2_000, 60_000), exit('b', 2_000, 60_000)]);
+    assert.equal(result.create.length, 1);
+    assert.equal(result.create[0]!.durationMs, 62_000);
+  });
+
+  it('kejadian yang tercakup rentang jangkar tidak mengubah apa pun', () => {
+    const result = plan([exit('c', 5_000, 1_000)], [row(1n, 0, 63_000)]);
+    assert.deepEqual(result.create, []);
+    assert.deepEqual(result.update, []);
+  });
+
+  it('jangkar tidak bergeser: kejadian >= 10 dtk dari jangkar tetap pelanggaran baru', () => {
+    const result = plan([exit('a', 0, 600), exit('b', 9_000, 30_000), exit('c', WINDOW, 600)]);
+    assert.deepEqual(ids(result.create), ['a', 'c']);
+    assert.equal(result.create[0]!.durationMs, 39_000);
+    assert.equal(result.create[1]!.durationMs, 600);
+  });
+
+  it('baris lama tanpa durationMs diperlakukan berdurasi 0 lalu diperpanjang', () => {
+    const result = plan([exit('b', 1_000, 5_000)], [row(7n, 0, null)]);
+    assert.deepEqual(result.update, [{ id: 7n, durationMs: 6_000 }]);
+  });
+
+  it('memilih jangkar terdekat sebelum kejadian bila ada lebih dari satu', () => {
+    const result = plan([exit('x', 6_000, 20_000)], [row(1n, 0, 600), row(2n, 5_000, 600)]);
+    assert.deepEqual(result.update, [{ id: 2n, durationMs: 21_000 }]);
   });
 });
 

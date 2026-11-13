@@ -93,7 +93,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
 
   const { counted, ignored: toleranceIgnored } = applyAppExitTolerance(body.violations, env.appExitToleranceMs);
   if (counted.length === 0) {
-    return ok({ recorded: 0, ignored: toleranceIgnored, deduped: 0, violationCount: participant.violationCount, terminated: false });
+    return ok({ recorded: 0, ignored: toleranceIgnored, deduped: 0, merged: 0, violationCount: participant.violationCount, terminated: false });
   }
 
   const dedupWindowMs = env.violationDedupWindowMs;
@@ -130,6 +130,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     // dianggap kejadian fisik yang sama — buang.
     let toRecord = unique;
     let recentDupes = 0;
+    let merged = 0;
     if (dedupWindowMs > 0 && seenTypes.size > 0) {
       const recent = await tx.violation.findMany({
         where: {
@@ -163,7 +164,17 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
           : [];
       const plan = planAppExits(appExits, anchorRows.map(toAppExitRow), dedupWindowMs, occurredAtOf);
       toRecord = [...toRecord, ...plan.create];
-      recentDupes += plan.inWindow;
+      merged = plan.inWindow;
+      // Gabungkan durasi ke pelanggaran jangkar yang sudah tercatat (C1):
+      // violationCount TIDAK bertambah; hanya rentang durationMs yang melebar.
+      for (const change of plan.update) {
+        const current = anchorRows.find((row) => row.id === change.id)?.metadata;
+        const base = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+        await tx.violation.update({
+          where: { id: change.id },
+          data: { metadata: { ...base, durationMs: change.durationMs } as Prisma.InputJsonObject },
+        });
+      }
     }
     // Snapshot `participant.violationCount` dibaca SEBELUM kunci advisory
     // dipegang — request concurrent yang kalah balapan akan melihat angka
@@ -181,6 +192,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
       return {
         recorded: 0,
         deduped: batchDupes + recentDupes,
+        merged,
         recordedItems: [] as typeof unique,
         violationCount: await freshCount(),
         terminated: false,
@@ -192,6 +204,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
       return {
         recorded: 0,
         deduped: batchDupes + recentDupes,
+        merged,
         recordedItems: [] as typeof unique,
         violationCount: await freshCount(),
         terminated: false,
@@ -230,6 +243,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     return {
       recorded: created.count,
       deduped: batchDupes + recentDupes,
+      merged,
       recordedItems: toRecord.slice(0, created.count),
       violationCount: updated.violationCount,
       terminated,
@@ -268,8 +282,9 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
 
   return ok({
     recorded: result.recorded,
-    ignored: toleranceIgnored + result.deduped,
+    ignored: toleranceIgnored + result.deduped + result.merged,
     deduped: result.deduped,
+    merged: result.merged,
     violationCount: result.violationCount,
     terminated: result.terminated,
   });
