@@ -74,3 +74,23 @@ Aturan scaling:
   verifikasi logika: `npx tsx scripts/verify-signature.ts`
 - Postur keamanan & hasil audit: `docs/SECURITY.md`
 - Skema: `prisma/schema.prisma` (sumber kebenaran; narasi relasi di `docs/ERD.md`)
+
+## Waiting Room realtime (SSE)
+
+Polling 5 detik pada ruang tunggu diganti SSE. Sebelumnya 1.000 siswa ≈ 400 req/dtk
+(`/student/quizzes` + `/waiting-room`) dan 200 req/dtk × 1.000 baris dibaca.
+
+- Siswa: `GET /api/student/participants/{id}/waiting-room/stream` — event `snapshot`
+  (quiz + counts + preview peserta yang sudah join, ±250 B), `reconnect`, komentar keep-alive 20 dtk.
+- Guru: `GET /api/quizzes/{id}/waiting-room/stream` — `snapshot` penuh saat connect/reconnect,
+  lalu `delta` (`counts` + `upserts` per id).
+- Polling fallback siswa: `GET .../waiting-room?summary=1` (cache 2 dtk, single-flight).
+  Endpoint lama tanpa parameter tidak berubah.
+- Hub `src/lib/services/waiting-room-hub.ts`: satu listener event-bus + satu snapshot ter-cache
+  per quiz per proses; recompute di-debounce ±0,8 dtk; reconcile 30 dtk menutup pesan Pub/Sub
+  yang hilang. Stream maksimum 15 menit (+jitter) agar auth diperbarui; 1 stream per peserta.
+- Konfigurasi production: `REDIS_URL` wajib bila >1 instance; `WAITING_ROOM_MAX_STREAMS_PER_QUIZ`
+  (default 3000/proses; lewat batas klien jatuh ke polling); nginx `worker_connections` ≥ 4096
+  (tiap stream memakai 2 koneksi) dan `ulimit -n` yang cukup. `proxy_buffering off` dan
+  `proxy_read_timeout 3600s` sudah ada di `deploy/nginx-0xnote.conf`.
+- Catatan: APK lama masih memakai polling berat sampai diperbarui.

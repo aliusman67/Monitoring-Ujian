@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
-import { assertId, handle, ok } from '@/lib/http';
+import { ApiError, assertId, handle, ok } from '@/lib/http';
 import { requireStudent } from '@/lib/auth';
+import { getStudentSummary } from '@/lib/services/waiting-room-hub';
 import { assertOwnParticipant } from '@/lib/services/participant';
 
 export const dynamic = 'force-dynamic';
@@ -21,6 +22,18 @@ export const GET = handle(async (request: Request, context: { params: Promise<{ 
   const participantId = assertId(rawId);
 
   await assertOwnParticipant(prisma, participantId, auth.user.id);
+
+  // `?summary=1`: jalur polling fallback SSE - counts + preview peserta yang
+  // sudah join, dari cache bersama (bukan seluruh daftar per request).
+  if (new URL(request.url).searchParams.get('summary') === '1') {
+    const owner = await prisma.quizParticipant.findUniqueOrThrow({
+      where: { id: participantId },
+      select: { quizId: true },
+    });
+    const summary = await getStudentSummary(owner.quizId);
+    if (!summary) throw ApiError.notFound();
+    return ok(summary);
+  }
 
   const own = await prisma.quizParticipant.findUniqueOrThrow({
     where: { id: participantId },
