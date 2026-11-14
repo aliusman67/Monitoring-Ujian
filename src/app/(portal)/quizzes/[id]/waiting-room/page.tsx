@@ -1,13 +1,13 @@
 'use client';
 
 /**
- * Waiting Room Guru (Figma 5:9942 + 5:10086 konfirmasi mulai): polling
- * GET /api/quizzes/{id}/waiting-room tiap 5 detik, hitungan bergabung/terundang,
+ * Waiting Room Guru (Figma 5:9942 + 5:10086 konfirmasi mulai): realtime via SSE
+ * /api/quizzes/{id}/waiting-room/stream (fallback polling), hitungan bergabung/terundang,
  * daftar peserta, dan tombol Mulai dengan dialog konfirmasi
  * (POST /api/quizzes/{id}/start).
  */
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import { useParams, useRouter } from 'next/navigation';
 import { Badge, ParticipantStatusBadge, QuizStatusBadge } from '@/components/ui/Badge';
 import { Button } from '@/components/ui/Button';
@@ -16,50 +16,20 @@ import { EmptyState } from '@/components/ui/EmptyState';
 import { Modal } from '@/components/ui/Modal';
 import { PageHeader } from '@/components/quiz/PageHeader';
 import { formatDateTime, initialsOf } from '@/components/quiz/format';
-import type { WaitingRoomData } from '@/components/quiz/types';
+import { useWaitingRoomStream } from '@/components/quiz/use-waiting-room-stream';
 import { ApiRequestError, api } from '@/lib/api-client';
-
-const POLL_MS = 5000;
 
 export default function WaitingRoomPage() {
   const params = useParams<{ id: string }>();
   const router = useRouter();
   const quizId = Number(params?.id);
 
-  const [data, setData] = useState<WaitingRoomData | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
+  const { data, loading, error, reload } = useWaitingRoomStream(
+    Number.isFinite(quizId) ? quizId : null,
+  );
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [starting, setStarting] = useState(false);
   const [startError, setStartError] = useState<string | null>(null);
-  const timerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-
-  const load = useCallback(
-    async (silent = false) => {
-      if (!silent) setLoading(true);
-      try {
-        const result = await api.get<WaitingRoomData>(`/api/quizzes/${quizId}/waiting-room`);
-        setData(result.data);
-        setError(null);
-      } catch (err) {
-        setError(
-          err instanceof ApiRequestError ? err.body.message : 'Gagal memuat ruang tunggu.',
-        );
-      } finally {
-        setLoading(false);
-      }
-    },
-    [quizId],
-  );
-
-  useEffect(() => {
-    if (!Number.isFinite(quizId)) return;
-    void load();
-    timerRef.current = setInterval(() => void load(true), POLL_MS);
-    return () => {
-      if (timerRef.current) clearInterval(timerRef.current);
-    };
-  }, [quizId, load]);
 
   async function startQuiz() {
     setStarting(true);
@@ -112,7 +82,7 @@ export default function WaitingRoomPage() {
           title="Gagal memuat ruang tunggu"
           description={error}
           action={
-            <Button variant="secondary" onClick={() => void load()}>
+            <Button variant="secondary" onClick={reload}>
               Coba lagi
             </Button>
           }
@@ -138,7 +108,7 @@ export default function WaitingRoomPage() {
           <Card>
             <CardHeader
               title="Peserta"
-              description="Daftar diperbarui otomatis setiap 5 detik."
+              description="Daftar diperbarui otomatis secara realtime."
               actions={
                 <Badge tone="primary">{counts?.joined ?? 0} sudah masuk</Badge>
               }

@@ -147,6 +147,11 @@ export const env = {
     const raw = process.env.REDIS_URL?.trim();
     return raw && raw.length > 0 ? raw : undefined;
   },
+  /** Batas stream SSE waiting room siswa per quiz per proses (default 3000). */
+  get waitingRoomMaxStreamsPerQuiz(): number {
+    const n = Number.parseInt(process.env.WAITING_ROOM_MAX_STREAMS_PER_QUIZ ?? '', 10);
+    return Number.isInteger(n) && n > 0 ? n : 3000;
+  },
   /**
    * Bila false, header `x-forwarded-for`/`x-real-ip` diabaikan sehingga
    * pembatasan laju per-IP tidak bisa dilewati dengan memalsukan header.
