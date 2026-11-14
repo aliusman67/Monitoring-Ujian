@@ -7,12 +7,28 @@ import { loadViolationTypes } from '@/lib/violations';
 import { publish } from '@/lib/services/event-bus';
 import { writeAudit } from '@/lib/audit';
 import { env } from '@/lib/env';
+import {
+  APP_BACKGROUND,
+  applyAppExitTolerance,
+  dedupFirstPerType,
+  dropRecentTypes,
+  effectiveOccurredAt,
+  planAppExits,
+  type AppExitRow,
+} from '@/lib/violation-dedup';
 import { Prisma } from '@prisma/client';
 
 export const dynamic = 'force-dynamic';
 
-/** Kode keluar aplikasi (mobile) yang divalidasi terhadap toleransi. */
-const APP_BACKGROUND = 'APP_BACKGROUND';
+/** Baris DB → jangkar; durationMs dibaca dari metadata (disimpan oleh toRow). */
+function toAppExitRow(row: { id: bigint; occurredAt: Date; metadata: Prisma.JsonValue }): AppExitRow {
+  const meta = row.metadata;
+  const duration =
+    meta && typeof meta === 'object' && !Array.isArray(meta) && typeof meta.durationMs === 'number'
+      ? meta.durationMs
+      : null;
+  return { id: row.id, occurredAt: row.occurredAt, durationMs: duration };
+}
 
 const metadataSchema = z
   .record(z.union([z.string(), z.number(), z.boolean(), z.null()]))
@@ -75,35 +91,21 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
   const now = new Date();
   const earliest = participant.startedAt ?? participant.joinedAt ?? now;
 
-  // Keluar aplikasi singkat (di bawah toleransi) bukan pelanggaran: server yang
-  // memutuskan, bukan klien. Event tanpa durationMs tetap dicatat (perilaku lama).
-  const toleranceMs = env.appExitToleranceMs;
-  const counted = body.violations.filter(
-    (item) =>
-      !(item.typeCode === APP_BACKGROUND && item.durationMs !== undefined && item.durationMs < toleranceMs),
-  );
-  const toleranceIgnored = body.violations.length - counted.length;
+  const { counted, ignored: toleranceIgnored } = applyAppExitTolerance(body.violations, env.appExitToleranceMs);
   if (counted.length === 0) {
-    return ok({ recorded: 0, ignored: toleranceIgnored, deduped: 0, violationCount: participant.violationCount, terminated: false });
+    return ok({ recorded: 0, ignored: toleranceIgnored, deduped: 0, merged: 0, violationCount: participant.violationCount, terminated: false });
   }
 
-  // Dedup DALAM batch: satu aksi fisik (mis. masuk split-screen) bisa memicu
-  // beberapa event typeCode sama dengan clientEventId berbeda dalam satu
-  // request — hanya kejadian pertama per tipe yang dipertahankan.
   const dedupWindowMs = env.violationDedupWindowMs;
-  const seenTypes = new Set<string>();
-  const unique: typeof counted = [];
-  for (const item of counted) {
-    if (seenTypes.has(item.typeCode)) continue;
-    seenTypes.add(item.typeCode);
-    unique.push(item);
-  }
-  const batchDupes = counted.length - unique.length;
+  // APP_BACKGROUND punya jendela dedup sendiri berbasis occurredAt (planAppExits);
+  // tipe lain tetap memakai aturan lama (pertama per tipe + jendela jam server).
+  const appExits = counted.filter((item) => item.typeCode === APP_BACKGROUND);
+  const others = counted.filter((item) => item.typeCode !== APP_BACKGROUND);
+  const { unique, types: seenTypes, dupes: batchDupes } = dedupFirstPerType(others);
+  const occurredAtOf = (item: (typeof counted)[number]) => effectiveOccurredAt(item.occurredAt, earliest, now);
 
   const toRow = (item: (typeof unique)[number]) => {
-    const occurredAt = item.occurredAt && item.occurredAt > earliest && item.occurredAt <= now
-      ? item.occurredAt
-      : now;
+    const occurredAt = effectiveOccurredAt(item.occurredAt, earliest, now);
     const metadata: Record<string, unknown> = { ...(item.metadata ?? {}) };
     if (item.durationMs !== undefined) metadata.durationMs = item.durationMs;
     if (item.screenshotUrl) metadata.screenshotUrl = item.screenshotUrl;
@@ -128,7 +130,8 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     // dianggap kejadian fisik yang sama — buang.
     let toRecord = unique;
     let recentDupes = 0;
-    if (dedupWindowMs > 0) {
+    let merged = 0;
+    if (dedupWindowMs > 0 && seenTypes.size > 0) {
       const recent = await tx.violation.findMany({
         where: {
           quizParticipantId: participantId,
@@ -138,10 +141,39 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
         select: { typeCode: true },
         distinct: ['typeCode'],
       });
-      if (recent.length > 0) {
-        const recentTypes = new Set(recent.map((row) => row.typeCode));
-        toRecord = unique.filter((item) => !recentTypes.has(item.typeCode));
-        recentDupes = unique.length - toRecord.length;
+      ({ toRecord, dupes: recentDupes } = dropRecentTypes(unique, new Set(recent.map((row) => row.typeCode))));
+    }
+
+    // APP_BACKGROUND: jangkar = baris tercatat yang occurredAt-nya bisa
+    // menaungi item batch ini (≤ windowMs sebelum item paling awal).
+    if (appExits.length > 0) {
+      const starts = appExits.map((item) => occurredAtOf(item).getTime());
+      const anchorRows =
+        dedupWindowMs > 0
+          ? await tx.violation.findMany({
+              where: {
+                quizParticipantId: participantId,
+                typeCode: APP_BACKGROUND,
+                occurredAt: {
+                  gt: new Date(Math.min(...starts) - dedupWindowMs),
+                  lte: new Date(Math.max(...starts)),
+                },
+              },
+              select: { id: true, occurredAt: true, metadata: true },
+            })
+          : [];
+      const plan = planAppExits(appExits, anchorRows.map(toAppExitRow), dedupWindowMs, occurredAtOf);
+      toRecord = [...toRecord, ...plan.create];
+      merged = plan.inWindow;
+      // Gabungkan durasi ke pelanggaran jangkar yang sudah tercatat (C1):
+      // violationCount TIDAK bertambah; hanya rentang durationMs yang melebar.
+      for (const change of plan.update) {
+        const current = anchorRows.find((row) => row.id === change.id)?.metadata;
+        const base = current && typeof current === 'object' && !Array.isArray(current) ? current : {};
+        await tx.violation.update({
+          where: { id: change.id },
+          data: { metadata: { ...base, durationMs: change.durationMs } as Prisma.InputJsonObject },
+        });
       }
     }
     // Snapshot `participant.violationCount` dibaca SEBELUM kunci advisory
@@ -160,6 +192,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
       return {
         recorded: 0,
         deduped: batchDupes + recentDupes,
+        merged,
         recordedItems: [] as typeof unique,
         violationCount: await freshCount(),
         terminated: false,
@@ -171,6 +204,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
       return {
         recorded: 0,
         deduped: batchDupes + recentDupes,
+        merged,
         recordedItems: [] as typeof unique,
         violationCount: await freshCount(),
         terminated: false,
@@ -209,6 +243,7 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
     return {
       recorded: created.count,
       deduped: batchDupes + recentDupes,
+      merged,
       recordedItems: toRecord.slice(0, created.count),
       violationCount: updated.violationCount,
       terminated,
@@ -247,8 +282,9 @@ export const POST = handle(async (request: Request, context: { params: Promise<{
 
   return ok({
     recorded: result.recorded,
-    ignored: toleranceIgnored + result.deduped,
+    ignored: toleranceIgnored + result.deduped + result.merged,
     deduped: result.deduped,
+    merged: result.merged,
     violationCount: result.violationCount,
     terminated: result.terminated,
   });
