@@ -45,6 +45,7 @@ export default function UsersPage() {
   const [editing, setEditing] = useState<UserPayload | null>(null);
   const [importOpen, setImportOpen] = useState(false);
   const [deactivating, setDeactivating] = useState<UserPayload | null>(null);
+  const [deleting, setDeleting] = useState<UserPayload | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [resettingSession, setResettingSession] = useState<UserPayload | null>(null);
   const [tempPasswordFor, setTempPasswordFor] = useState<UserPayload | null>(null);
@@ -127,6 +128,22 @@ export default function UsersPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Gagal memperbarui status akun.');
       setDeactivating(null);
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  /** Hapus permanen (hard delete). Server menolak 409 bila punya riwayat ujian/konten. */
+  async function deleteUser(row: UserPayload) {
+    setConfirmBusy(true);
+    try {
+      await api.delete(`/api/users/${row.id}?hard=true`);
+      setNotice(`Pengguna "${row.name}" telah dihapus permanen.`);
+      setDeleting(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.body.message : 'Gagal menghapus pengguna.');
+      setDeleting(null);
     } finally {
       setConfirmBusy(false);
     }
@@ -232,6 +249,14 @@ export default function UsersPage() {
           >
             {row.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
           </button>
+          <span className="text-muted">·</span>
+          <button
+            type="button"
+            onClick={() => setDeleting(row)}
+            className="font-semibold text-danger hover:underline"
+          >
+            Hapus
+          </button>
         </div>
       ),
     },
@@ -336,6 +361,20 @@ export default function UsersPage() {
         }
         confirmLabel={deactivating?.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'}
         confirmVariant={deactivating?.status === 'active' ? 'danger' : 'primary'}
+      />
+      <ConfirmModal
+        open={Boolean(deleting)}
+        onClose={() => setDeleting(null)}
+        onConfirm={() => deleting && void deleteUser(deleting)}
+        busy={confirmBusy}
+        title="Hapus pengguna permanen?"
+        description={
+          deleting
+            ? `Akun "${deleting.name}" akan dihapus permanen dan tidak dapat dikembalikan. Penghapusan hanya berhasil bila pengguna belum memiliki riwayat ujian atau konten — jika ditolak, gunakan Nonaktifkan.`
+            : ''
+        }
+        confirmLabel="Hapus Permanen"
+        confirmVariant="danger"
       />
       <ConfirmModal
         open={Boolean(resettingSession)}
