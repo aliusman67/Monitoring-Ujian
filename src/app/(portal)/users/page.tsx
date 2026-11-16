@@ -17,7 +17,7 @@ import { ConfirmModal } from '@/components/portal/ConfirmModal';
 import { ErrorPanel, LoadingPanel } from '@/components/portal/Feedback';
 import { PageHeader } from '@/components/portal/PageHeader';
 import { RoleBadge } from '@/components/portal/RoleBadge';
-import { ApiRequestError, api, saveBlob } from '@/lib/api-client';
+import { ApiRequestError, api, apiDownload, saveBlob } from '@/lib/api-client';
 import { cn } from '@/lib/cn';
 import { ImportUsersDialog } from './ImportUsersDialog';
 import { TemporaryPasswordDialog } from './TemporaryPasswordDialog';
@@ -48,6 +48,7 @@ export default function UsersPage() {
   const [deleting, setDeleting] = useState<UserPayload | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [resettingSession, setResettingSession] = useState<UserPayload | null>(null);
+  const [exporting, setExporting] = useState(false);
   const [tempPasswordFor, setTempPasswordFor] = useState<UserPayload | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -149,16 +150,25 @@ export default function UsersPage() {
     }
   }
 
-  /** Ekspor baris yang tampil di halaman ini menjadi CSV (tanpa endpoint ekspor). */
-  function exportCsv() {
-    const header = ['nama', 'username', 'role', 'status', 'nis', 'nip', 'email'];
-    const lines = rows.map((row) =>
-      [row.name, row.username, row.role, row.status, row.nis ?? '', row.nip ?? '', row.email ?? '']
-        .map((cell) => `"${String(cell).replaceAll('"', '""')}"`)
-        .join(','),
-    );
-    const csv = [header.join(','), ...lines].join('\n');
-    saveBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), `pengguna-halaman-${page}.csv`);
+  /**
+   * Ekspor via server: SEMUA pengguna yang cocok filter aktif (role/tab &
+   * pencarian), bukan hanya halaman yang tampil, dalam xlsx terhias.
+   */
+  async function exportUsers() {
+    setExporting(true);
+    setError(null);
+    try {
+      const blob = await apiDownload('/api/users/export', {
+        role: role || undefined,
+        search: search || undefined,
+        format: 'xlsx',
+      });
+      saveBlob(blob, `pengguna-${new Date().toISOString().slice(0, 10)}.xlsx`);
+    } catch (err) {
+      setError(err instanceof ApiRequestError ? err.body.message : 'Gagal mengekspor data pengguna.');
+    } finally {
+      setExporting(false);
+    }
   }
 
   const columns: Array<Column<UserPayload>> = [
@@ -269,9 +279,9 @@ export default function UsersPage() {
         description="Kelola akun dan akses seluruh warga sekolah."
         actions={
           <>
-            <Button variant="secondary" onClick={exportCsv} disabled={rows.length === 0}>
+            <Button variant="secondary" onClick={() => void exportUsers()} loading={exporting}>
               <img src="/icons/download.svg" alt="" width={17} height={17} />
-              Ekspor
+              Ekspor Excel
             </Button>
             <Button variant="secondary" onClick={() => setImportOpen(true)}>
               <img src="/icons/upload.svg" alt="" width={17} height={17} />

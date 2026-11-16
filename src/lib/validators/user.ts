@@ -110,6 +110,17 @@ export const userTemplateQuerySchema = z.object({
   format: z.enum(['xlsx', 'csv']).default('xlsx'),
 });
 
+/** Filter unduhan /api/users/export — mengikuti filter daftar, tanpa paginasi. */
+export const exportUsersSchema = z.object({
+  role: roleSchema.optional(),
+  classId: idSchema.optional(),
+  status: z.enum(['active', 'inactive']).optional(),
+  search: z.string().trim().max(120).optional(),
+  format: z.enum(['xlsx', 'csv']).default('xlsx'),
+});
+
+export type ExportUsersInput = z.infer<typeof exportUsersSchema>;
+
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 export type ListUsersQuery = z.infer<typeof listUsersSchema>;

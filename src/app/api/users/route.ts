@@ -3,7 +3,8 @@ import { buildPageMeta, created, handle, paginated, parseBody, parseQuery } from
 import { requireAdmin } from '@/lib/auth';
 import { hashPassword } from '@/lib/crypto';
 import { createUserSchema, listUsersSchema } from '@/lib/validators/user';
-import { roleId, roleIds } from '@/lib/services/role-lookup';
+import { roleId } from '@/lib/services/role-lookup';
+import { buildUsersWhere } from '@/lib/services/user-export';
 import { RoleName } from '@/lib/roles';
 import { writeAudit } from '@/lib/audit';
 import type { Prisma } from '@prisma/client';
@@ -46,25 +47,7 @@ export const GET = handle(async (request: Request) => {
   await requireAdmin(request);
   const query = parseQuery(request, listUsersSchema);
 
-  const ids = await roleIds();
-  const where: Prisma.UserWhereInput = {
-    ...(query.role ? { roleId: ids[query.role] } : {}),
-    ...(query.status ? { status: query.status } : {}),
-    ...(query.classId
-      ? { siswa: { studentClasses: { some: { classId: query.classId } } } }
-      : {}),
-    ...(query.search
-      ? {
-          OR: [
-            { name: { contains: query.search, mode: 'insensitive' } },
-            { username: { contains: query.search, mode: 'insensitive' } },
-            { email: { contains: query.search, mode: 'insensitive' } },
-            { siswa: { nis: { contains: query.search, mode: 'insensitive' } } },
-            { guru: { nip: { contains: query.search, mode: 'insensitive' } } },
-          ],
-        }
-      : {}),
-  };
+  const where = await buildUsersWhere(query);
 
   const SORTABLE: Record<string, Prisma.UserOrderByWithRelationInput> = {
     name: { name: 'asc' },
