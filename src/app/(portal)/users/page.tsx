@@ -133,11 +133,11 @@ export default function UsersPage() {
     }
   }
 
-  /** Hapus permanen (hard delete). Server menolak 409 bila punya riwayat ujian/konten. */
+  /** Hapus permanen beserta riwayat ujian & kontennya (cascade — untuk data testing). */
   async function deleteUser(row: UserPayload) {
     setConfirmBusy(true);
     try {
-      await api.delete(`/api/users/${row.id}?hard=true`);
+      await api.delete(`/api/users/${row.id}?hard=true&cascade=true`);
       setNotice(`Pengguna "${row.name}" telah dihapus permanen.`);
       setDeleting(null);
       await load();
@@ -367,13 +367,13 @@ export default function UsersPage() {
         onClose={() => setDeleting(null)}
         onConfirm={() => deleting && void deleteUser(deleting)}
         busy={confirmBusy}
-        title="Hapus pengguna permanen?"
+        title="Hapus pengguna beserta riwayatnya?"
         description={
           deleting
-            ? `Akun "${deleting.name}" akan dihapus permanen dan tidak dapat dikembalikan. Penghapusan hanya berhasil bila pengguna belum memiliki riwayat ujian atau konten — jika ditolak, gunakan Nonaktifkan.`
+            ? `Akun "${deleting.name}" DIHAPUS PERMANEN bersama seluruh riwayatnya: nilai & riwayat ujian, dan untuk guru quiz serta kelompok soal buatannya (termasuk riwayat siswa lain di quiz tersebut). Tindakan ini tidak dapat dikembalikan.`
             : ''
         }
-        confirmLabel="Hapus Permanen"
+        confirmLabel="Hapus Permanen + Riwayat"
         confirmVariant="danger"
       />
       <ConfirmModal
